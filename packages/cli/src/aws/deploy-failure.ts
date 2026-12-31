@@ -19,7 +19,11 @@ import {
   ElasticLoadBalancingV2Client,
 } from "@aws-sdk/client-elastic-load-balancing-v2"
 
-import { decisionKeyAdvice, decisionKeySecretName } from "./app-config.js"
+import {
+  decisionKeyAdvice,
+  decisionKeySecretPlaceholder,
+} from "./app-config.js"
+import { serviceCluster } from "./service-cluster.js"
 
 /*
  * Why a deploy failed. After a rollback, the stack events, the events and
@@ -85,9 +89,9 @@ export async function deployFailure(
     )
 
   const services: DeployFailure["services"] = []
-  const cluster = ids("AWS::ECS::Cluster")[0]
   const serviceArns = ids("AWS::ECS::Service")
-  if (cluster && serviceArns.length > 0) {
+  const cluster = serviceCluster(serviceArns)
+  if (cluster) {
     // DescribeServices takes at most 10 services; the stack has fewer.
     const described = await ecs.send(
       new DescribeServicesCommand({ cluster, services: serviceArns }),
@@ -199,7 +203,7 @@ const causes: { check: string; pattern: RegExp; say: string }[] = [
   {
     check: "decision.key",
     pattern: /Secrets Manager can't find the specified secret/i,
-    say: `The secret of the decision-model key is not there. ${decisionKeyAdvice(decisionKeySecretName("<stack name>"))} ${doctorFirst}`,
+    say: `The secret of the decision-model key is not there. ${decisionKeyAdvice(decisionKeySecretPlaceholder)} ${doctorFirst}`,
   },
   {
     check: "quotas.compute",

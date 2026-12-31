@@ -2,6 +2,7 @@ import { DocsDescription, DocsPage, DocsTitle } from "fumadocs-ui/page"
 import type { Metadata } from "next"
 
 import { changelogEntries } from "@/lib/changelog"
+import { socialImage } from "@/lib/social-image"
 
 import { ChangelogTimeline, RssLink } from "./changelog-timeline"
 
@@ -21,7 +22,9 @@ export const metadata: Metadata = {
     siteName: "ctxpipe docs",
     title: "Changelog - ctxpipe docs",
     description,
+    images: [socialImage("/changelog", "Changelog - ctxpipe docs")],
   },
+  twitter: { card: "summary_large_image" },
 }
 
 export default function ChangelogPage() {

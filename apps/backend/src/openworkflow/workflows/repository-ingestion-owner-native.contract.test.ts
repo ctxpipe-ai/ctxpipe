@@ -70,7 +70,8 @@ it(
             },
           },
         )
-        if (!owner) throw new Error("The fixture repository was not admitted")
+        if (!owner || "refused" in owner)
+          throw new Error("The fixture repository was not admitted")
         const original = await prepareRepositoryIngestionRequest({
           orgId: f.org.id,
           repositoryId: repository.id,
@@ -242,7 +243,7 @@ it(
             error: (error) => errors.push(error),
           }),
         ])
-        expect(admitted[0]?.workflowRunId).toBeTruthy()
+        expect(admitted[0]).toEqual({ workflowRunId: expect.any(String) })
         expect(admitted[1]).toEqual(admitted[0])
         expect(
           await getRepositoryForOrg(f.org.id, repository.id),

@@ -3,7 +3,9 @@ import { randomBytes } from "node:crypto"
 import { requireCurrentOrgId } from "../../auth/context.js"
 import { parseEnv } from "../../config/env.js"
 import { listOrgConnections } from "../../models/org-connections.js"
+import { getOrganizationPlan } from "../../models/organization-plan.js"
 import {
+  countPlanSources,
   listConnectionSourceRows,
   listGithubConnectionWorkspaces,
   listWorkspaceSourceRows,
@@ -53,6 +55,7 @@ import {
   SourceChangeError,
   sourceAddPath,
 } from "./edit.js"
+import { missingRepositories } from "./github-access.js"
 import {
   FILE_ERROR_SOURCE_KEY,
   sourceNamesWorkspaceRepository,
@@ -180,7 +183,7 @@ async function pendingChanges(
       workspaceId: workspace.id,
       error: error instanceof Error ? error.message : String(error),
     })
-    return []
+    return null
   }
 }
 
@@ -280,6 +283,8 @@ export async function listWorkspaceSources(
   const bodies = await readSourceBodies(workspace, rows[0]?.revision)
   const fileRow = rows.find((row) => row.sourceKey === FILE_ERROR_SOURCE_KEY)
   const sourcePaths = new Set(projected.map((row) => row.sourceKey))
+  const pending = await pendingChanges(workspace)
+  const plan = await getOrganizationPlan(workspace.orgId)
   return {
     path: SOURCE_FILES_FOLDER,
     revision: rows[0]?.revision ?? null,
@@ -297,6 +302,10 @@ export async function listWorkspaceSources(
         scopeSummary: scopeSummary(row),
         status: row.status,
         statusDetail: row.statusDetail,
+        missingRepositories:
+          (row.status === "out_of_access" &&
+            missingRepositories(row.statusDetail)) ||
+          undefined,
         ...(bodies.has(row.sourceKey)
           ? { description: bodies.get(row.sourceKey) }
           : {}),
@@ -307,7 +316,17 @@ export async function listWorkspaceSources(
         updatedAt: row.updatedAt.toISOString(),
       })),
     canEdit: canEditSources(workspace),
-    pendingChanges: (await pendingChanges(workspace))
+    ...(plan
+      ? {
+          plan: {
+            name: plan.name,
+            sourceLimit: plan.sourceLimit,
+            ingestionPaused: plan.state === "ingestion_paused",
+          },
+        }
+      : {}),
+    ...(pending === null ? { pendingChangesUnavailable: true } : {}),
+    pendingChanges: (pending ?? [])
       .filter((change) => stillApplies(change, sourcePaths))
       .map(({ newPath: _newPath, ...change }) => change),
   }
@@ -396,6 +415,21 @@ function assertNotWorkspaceRepository(
     throw new SourceChangeError(400, WORKSPACE_REPOSITORY_SOURCE_DETAIL)
 }
 
+/**
+ * Refuse (409) new sources that the plan has no room for. A commit can still
+ * add them, so the projection has the check that decides (ADR-083).
+ */
+async function assertRoomForSources(orgId: string, added: number) {
+  const plan = await getOrganizationPlan(orgId)
+  if (!plan || plan.sourceLimit === null) return
+  const used = await countPlanSources(orgId)
+  if (used + added <= plan.sourceLimit) return
+  throw new SourceChangeError(
+    409,
+    `The plan ${plan.name} includes ${plan.sourceLimit} ${plan.sourceLimit === 1 ? "source" : "sources"} for all Workspaces together, and ${used} ${used === 1 ? "is" : "are"} in use. A repository in two Workspaces counts twice. Remove a source, or ask an owner or admin to open Billing in the organization settings.`,
+  )
+}
+
 /** The projected sources of the Workspace, as the change checks read them. */
 async function projectedSources(workspace: WorkspaceRecord) {
   return (
@@ -475,7 +509,7 @@ async function openSourcePullRequest(input: {
 async function reservedPathsOf(workspace: WorkspaceRecord) {
   // An open "remove linear" would otherwise remove a new "linear" when it merges.
   return new Set(
-    (await pendingChanges(workspace)).flatMap((pull) =>
+    ((await pendingChanges(workspace)) ?? []).flatMap((pull) =>
       pull.newPath ? [pull.path, pull.newPath] : [pull.path],
     ),
   )
@@ -498,6 +532,8 @@ export async function changeWorkspaceSource(input: {
   if (input.change.action === "add" || input.change.action === "edit")
     assertNotWorkspaceRepository(workspace, input.change)
   const repository = await assertCanEdit(workspace)
+  if (input.change.action === "add")
+    await assertRoomForSources(workspace.orgId, 1)
   const change: SourceChange =
     input.change.action === "add" || input.change.action === "edit"
       ? {
@@ -564,6 +600,7 @@ export async function addWorkspaceSources(input: {
     assertNotWorkspaceRepository(workspace, change)
   }
   const repository = await assertCanEdit(workspace)
+  await assertRoomForSources(workspace.orgId, input.changes.length)
   const changes: typeof input.changes = []
   for (const change of input.changes)
     changes.push({
@@ -621,7 +658,7 @@ export async function findOpenAddPullRequest(input: {
   const [owner, name] = input.repositoryName.split("/")
   if (!owner || !name) return undefined
   const path = githubSourcePath(owner, name)
-  return (await pendingChanges(input.workspace)).find(
+  return (await pendingChanges(input.workspace))?.find(
     (change) => change.action === "add" && change.path === path,
   )?.pullRequestUrl
 }

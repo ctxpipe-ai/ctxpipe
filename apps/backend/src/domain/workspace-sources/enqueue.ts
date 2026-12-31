@@ -33,7 +33,11 @@ import type { PlannedSourceRow } from "./projection-plan.js"
 import { sourceRepositoryUrls } from "./providers/git.js"
 import type { RepositoryRename } from "./repository-renames.js"
 import { checkSourcePath } from "./source-file.js"
-import { type SourceProvider, sourceProviderSchema } from "./sources-file.js"
+import {
+  SOURCE_SCOPES,
+  type SourceProvider,
+  sourceProviderSchema,
+} from "./sources-file.js"
 
 /**
  * Sync one connection for all its `ok` sources. A provider webhook passes its
@@ -180,13 +184,14 @@ function hasAdapter(provider: string | null): boolean {
 }
 
 /**
- * The provider of a source when a full sync of it writes files. GitHub has
- * no sync adapter. Slack sources capture on demand, so a full Slack sync
- * writes nothing.
+ * The provider of a source when a full sync of it writes files (`syncsContent`)
+ * and it has a sync adapter.
  */
 function fullSyncProvider(provider: string | null): SourceProvider | null {
   const parsed = sourceProviderSchema.safeParse(provider)
-  return parsed.success && parsed.data !== "slack" && hasAdapter(parsed.data)
+  return parsed.success &&
+    SOURCE_SCOPES[parsed.data].syncsContent &&
+    hasAdapter(parsed.data)
     ? parsed.data
     : null
 }

@@ -3,6 +3,7 @@ import { and, asc, eq } from "drizzle-orm"
 import { withOrgDbContext } from "../../db/client.js"
 import { repositories } from "../../db/schema/repositories.js"
 import { repositoryCheckouts } from "../../db/schema/repository_checkouts.js"
+import { normalizeWorkspaceRepositoryUrl } from "../../domain/workspaces/slug.js"
 import {
   CodesearchHttpError,
   type CodesearchHttpOptions,
@@ -22,8 +23,7 @@ import {
   codesearchStructuralSearchJson,
   type StructuralSearchBody,
 } from "../../tools/structuralSearch.js"
-import { type CallWorkspace, listOrgRepositoryUrls } from "./call-workspace.js"
-import { RepositoryHandles } from "./repository-handles.js"
+import { type CallWorkspace, loadWorkspaceHandles } from "./call-workspace.js"
 import { McpToolError } from "./tool-errors.js"
 import type { CallOrg } from "./tool-org.js"
 
@@ -118,11 +118,15 @@ export async function resolveCodeScope(
     excludeRepositories: readonly string[]
   },
 ): Promise<CodeScope> {
-  const handles = RepositoryHandles.from(await listOrgRepositoryUrls(org))
-  const inWorkspace = new Set(
-    RepositoryHandles.from(await listOrgRepositoryUrls(org, input.workspaceId))
-      .list()
-      .map((repository) => handles.resolve(repository.url).handle),
+  const {
+    handles,
+    linked: inWorkspace,
+    linkedUrls,
+  } = await loadWorkspaceHandles(org, input.workspaceId)
+  // A handle ignores the scheme, the port and the letter case, so a checkout
+  // is in the scope only when its complete URL is the URL of a link.
+  const handleOfUrl = new Map(
+    [...linkedUrls].map((url) => [url, handles.resolve(url).handle]),
   )
   const exclusion = handles.exclusion(input.excludeRepositories, inWorkspace)
   const wanted = input.repositories?.length
@@ -165,13 +169,8 @@ export async function resolveCodeScope(
   )
   const indexed = new Map<string, CodeRepository>()
   for (const row of rows) {
-    let handle: string
-    try {
-      handle = handles.resolve(row.gitUrl).handle
-    } catch {
-      continue // Ingested, but no Workspace of the org links it.
-    }
-    if (indexed.has(handle) || !row.sha) continue
+    const handle = handleOfUrl.get(normalizeWorkspaceRepositoryUrl(row.gitUrl))
+    if (!handle || indexed.has(handle) || !row.sha) continue
     indexed.set(handle, {
       handle,
       repositoryId: row.id,

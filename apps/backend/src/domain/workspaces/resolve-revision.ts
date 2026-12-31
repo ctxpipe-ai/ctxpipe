@@ -11,13 +11,17 @@ import {
   persistRevisionResolutionFailure,
 } from "../../models/workspaces.js"
 import {
+  GIT_REMOTE_ACCESS_MESSAGES,
   GitRemoteAccessError,
   resolveGitRemoteTip,
 } from "../../services/git/clone-tree.js"
 import type { GitRemoteRead } from "../../services/git/pack.js"
 import { readUnbornRemoteBranch } from "../../services/git/unborn-tree.js"
 import { linkedRevisionSchema, type WorkspaceRevision } from "./revision.js"
-import { githubRepoFullNameFromWorkspaceUrl } from "./write-status.js"
+import {
+  githubRepoFullNameFromWorkspaceUrl,
+  isNoGithubAccessError,
+} from "./write-status.js"
 
 /**
  * Transient read access to the bound repository of a Workspace, for a Git
@@ -36,11 +40,26 @@ export function workspaceGitRead(input: {
   }
 }
 
+/** The files of the Workspace did not load, because the remote refused the read. */
+export function inNoAccessState(workspace: {
+  hydrateStatus: string
+  hydrateError: string | null
+}): boolean {
+  return (
+    workspace.hydrateStatus === "failed" &&
+    Object.values<string | null>(GIT_REMOTE_ACCESS_MESSAGES).includes(
+      workspace.hydrateError,
+    )
+  )
+}
+
 /** Scope a transient read credential to the remote's explicit connection. */
 export async function resolveRepositoryReadCredential(input: {
   orgId: string
   env: Env
   remote: WorkspaceRevision["remote"]
+  /** Replace the cached token: GitHub can have revoked it. */
+  refresh?: boolean
 }): Promise<string | undefined> {
   assertNotInOrgDbContext()
   const repositoryName = githubRepoFullNameFromWorkspaceUrl(input.remote.url)
@@ -48,12 +67,14 @@ export async function resolveRepositoryReadCredential(input: {
   const token = await getRepoReadCloneToken(input.orgId, input.env, {
     repoFullName: repositoryName,
     githubConnectionId: input.remote.connectionId,
+    refresh: input.refresh,
   }).catch((error: unknown) => {
     // GitHub refuses the token when the installation has no repository of
-    // that name (422), for example after a delete, or cannot see it (404).
+    // that name (422), for example after a delete, cannot see it (404), or is
+    // suspended (403).
     if (
       error instanceof RequestError &&
-      (error.status === 422 || error.status === 404)
+      (error.status === 422 || isNoGithubAccessError(error))
     )
       throw new GitRemoteAccessError({ hasCredential: true, stderr: "" })
     throw error
@@ -62,18 +83,36 @@ export async function resolveRepositoryReadCredential(input: {
   return token
 }
 
-export async function resolveRepositoryReadTip(input: {
+/**
+ * The tip of the remote, and the token that read it. GitHub can revoke a token
+ * when it takes access away, and the token stays in the cache after the access
+ * is back. So when the remote refuses a token, a new one reads once more.
+ */
+async function readTip(input: {
   orgId: string
   env: Env
   remote: WorkspaceRevision["remote"]
   branch?: string | null
 }) {
-  const token = await resolveRepositoryReadCredential(input)
-  return resolveGitRemoteTip({
-    url: input.remote.url,
-    branch: input.branch,
-    token,
+  const tipWith = (token: string | undefined) =>
+    resolveGitRemoteTip({ url: input.remote.url, branch: input.branch, token })
+  const cached = await resolveRepositoryReadCredential(input)
+  try {
+    return { token: cached, tip: await tipWith(cached) }
+  } catch (error) {
+    if (!cached || !(error instanceof GitRemoteAccessError)) throw error
+  }
+  const token = await resolveRepositoryReadCredential({
+    ...input,
+    refresh: true,
   })
+  return { token, tip: await tipWith(token) }
+}
+
+export async function resolveRepositoryReadTip(
+  input: Parameters<typeof readTip>[0],
+) {
+  return (await readTip(input)).tip
 }
 
 /** Resolve product identity once; tokens stay outside the serializable revision. */
@@ -102,26 +141,23 @@ export async function resolveWorkspaceReadRevision(input: {
     return null
   try {
     const refresh = input.refresh || !workspace.desiredSha
-    const needsTip = refresh || !workspace.desiredDefaultBranch
-    const token = needsTip
-      ? await resolveRepositoryReadCredential({
-          orgId: input.orgId,
-          env: input.env,
-          remote: {
-            url: workspace.workspaceRepositoryUrl,
-            connectionId: workspace.githubConnectionId,
-          },
-        })
-      : undefined
-    const resolved = needsTip
-      ? await resolveGitRemoteTip({
-          url: workspace.workspaceRepositoryUrl,
-          token,
-        })
-      : null
+    // After a loss of access, the read of the tip also proves the token.
+    const { token, tip: resolved } =
+      refresh || !workspace.desiredDefaultBranch || inNoAccessState(workspace)
+        ? await readTip({
+            orgId: input.orgId,
+            env: input.env,
+            remote: {
+              url: workspace.workspaceRepositoryUrl,
+              connectionId: workspace.githubConnectionId,
+            },
+          })
+        : { token: undefined, tip: null }
     const tip = {
       sha: refresh ? resolved?.sha : workspace.desiredSha,
-      branch: resolved?.branch ?? workspace.desiredDefaultBranch,
+      branch: refresh
+        ? (resolved?.branch ?? workspace.desiredDefaultBranch)
+        : (workspace.desiredDefaultBranch ?? resolved?.branch),
     }
     if (!tip.sha || !tip.branch) {
       if (

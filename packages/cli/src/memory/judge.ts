@@ -29,7 +29,6 @@ import { basename, delimiter, dirname, join, relative } from "node:path"
 import { isObject, parseJsonObject } from "../mcp/json.js"
 import {
   appendCandidate,
-  type CaptureHost,
   personalDestination,
   redactText,
   replaceQuotedStrings,
@@ -498,11 +497,15 @@ function providerRoute(host: JudgeHost): Route | Cues {
   // such as CLAUDE_CODE_OAUTH_TOKEN, and each CLAUDE_CODE_* variable that can
   // hold a credential or an account. The others (a port, the entry point) can
   // change from one session to the next, and they do not change the account.
+  // CLAUDE_CODE_MESSAGING_TOKEN is not a login: Claude Code sets a new value
+  // in each process for its local messages (CTX-2267).
   const vars = Object.entries(process.env)
-    .filter(([name]) =>
-      /^(ANTHROPIC_\w+|CLAUDE_CONFIG_DIR|CLAUDE_CODE_\w*(TOKEN|KEY|ACCOUNT|ORG)\w*)$/.test(
-        name,
-      ),
+    .filter(
+      ([name]) =>
+        name !== "CLAUDE_CODE_MESSAGING_TOKEN" &&
+        /^(ANTHROPIC_\w+|CLAUDE_CONFIG_DIR|CLAUDE_CODE_\w*(TOKEN|KEY|ACCOUNT|ORG)\w*)$/.test(
+          name,
+        ),
     )
     .sort(([a], [b]) => a.localeCompare(b))
   const id = `${account.accountUuid}/${String(account.organizationUuid ?? "")}`
@@ -595,12 +598,6 @@ export function judgeRoute(
   host: JudgeHost,
   payload: Record<string, unknown>,
   repoRoot: string,
-  /**
-   * At the start of a session, the rollout can be empty still. Then the
-   * user config of Codex must set no provider, provider table or profile,
-   * so that the session is on the built-in `openai` provider.
-   */
-  start = false,
 ): Route | Cues {
   if (host === "codex") {
     // The adapter reads only the first line of the rollout: the provider.
@@ -609,21 +606,16 @@ export function judgeRoute(
       typeof rollout === "string" && existsSync(rollout)
         ? codexSessionProvider(rollout)
         : undefined
-    if (!provider && !start)
+    if (!provider)
       return {
         cues:
           typeof rollout === "string" && existsSync(rollout)
             ? "the Codex rollout names no model provider"
             : "the hook payload names no transcript file",
       }
-    if (provider && provider !== "openai")
+    if (provider !== "openai")
       return {
         cues: `the Codex session is on the provider ${provider}, not on the ChatGPT login, so the judge would bill tokens`,
-      }
-    const userConfig = join(codexHome(), "config.toml")
-    if (!provider && codexProjectConfigSetsProvider(readText(userConfig)))
-      return {
-        cues: `the Codex rollout names no provider yet, and ${userConfig} can set one`,
       }
   }
   const cli = onPath(host)
@@ -709,6 +701,11 @@ function recordEvent(
     : existsSync(files.events)
       ? readText(files.events).split("\n").filter(Boolean).length
       : 0
+  // The judged count before the route: a judge of the new route that reads
+  // the route file never sends the events of the older route.
+  writeFileSync(files.state, JSON.stringify({ ...state, judged, task }), {
+    mode: 0o600,
+  })
   // The route of the session's latest prompt, before its event: a judge of
   // an older route stops before it sends this message.
   writeFileSync(files.route, route, { mode: 0o600 })
@@ -720,9 +717,6 @@ function recordEvent(
     task,
   }
   appendFileSync(files.events, `${JSON.stringify(event)}\n`, { mode: 0o600 })
-  writeFileSync(files.state, JSON.stringify({ ...state, judged, task }), {
-    mode: 0o600,
-  })
   return files
 }
 
@@ -1184,10 +1178,10 @@ const privateInboxRoot = () => join(homedir(), ".cache", "ctxpipe", "capture")
  * The files of a session in the private folder: the lock of its judge, the
  * state (the judged count, the task and the mark of the latest prompt), the
  * route of the latest prompt, the capture events, the agent's last reply,
- * the last failure, and why the latest prompt went to the cues.
+ * the last failure, and why the latest prompt went to the cues. `key` is the
+ * short hash of the session id.
  */
-function sessionPaths(dir: string, sessionId: string) {
-  const key = shortHash(sessionId)
+function sessionPaths(dir: string, key: string) {
   const at = (ext: string) => join(dir, `${key}.${ext}`)
   return {
     lock: at("lock"),
@@ -1278,7 +1272,7 @@ function record(path: string, kind: RecordKind, text: string): void {
 export function sessionFiles(session: Pick<JudgeSession, "sessionId" | "cwd">) {
   const dir = privateInbox(session.cwd)
   mkdirSync(dir, { recursive: true, mode: 0o700 })
-  return sessionPaths(dir, session.sessionId)
+  return sessionPaths(dir, shortHash(session.sessionId))
 }
 
 /** How long the private inbox keeps the files of a session: 30 days (ADR-024). */
@@ -1320,14 +1314,44 @@ export function deleteOldSessions(): void {
  * stops after it judges an idle session. A failure goes to the session's
  * failure file for `memory doctor`, and a later success of the session
  * clears it. It never reaches the host.
+ *
+ * After a success, it also judges each other session of the private inbox
+ * that has a failure record and the same route (ADR-024, CTX-2248): else a
+ * session that ends after a failed call loses its messages to the sweep. It
+ * takes the lock of each one, and stops at the first failure, so that a
+ * login at its limit gets no series of calls.
  */
 export async function runJudge(session: JudgeSession): Promise<void> {
   const files = sessionFiles(session)
   if (!takeLock(files.lock)) return
+  const route = await judgeLocked(session, files)
+  if (!route) return
+  const dir = privateInbox(session.cwd)
+  // The oldest failure first: a failed retry writes its record again, so a
+  // session that fails each time does not block the others.
+  for (const { name } of judgeRecords(session.cwd, "failure")) {
+    const other = sessionPaths(dir, name.slice(0, -".failure".length))
+    // A session on another route (each host and login has its own route id)
+    // waits for a judge on its own route.
+    if (readText(other.route) !== route.id || !takeLock(other.lock)) continue
+    if (!(await judgeLocked(session, other))) return
+  }
+}
+
+/**
+ * Judge the new capture events of a session whose lock this process holds,
+ * then free the lock. Returns the route of the judge when no call failed,
+ * also when there was nothing to judge; null after a failure (recorded) or
+ * with no route. Each candidate takes the session id of its event.
+ */
+async function judgeLocked(
+  session: JudgeSession,
+  files: ReturnType<typeof sessionPaths>,
+): Promise<Route | null> {
   try {
     const route = providerRoute(session.host)
     for (;;) {
-      if (!existsSync(files.events)) return
+      if (!existsSync(files.events)) break
       // Each line counts, also a line that is not an event: it goes to no
       // model.
       const events = readText(files.events)
@@ -1367,7 +1391,7 @@ export async function runJudge(session: JudgeSession): Promise<void> {
           if (!row || (row.class !== "repo" && row.class !== "personal")) return
           if (!quoteIsOwn(row.quote, event.text)) return
           appendCandidate(session.cwd, {
-            sessionId: session.sessionId,
+            sessionId: event.session,
             kind: row.class,
             destination:
               row.class === "personal"
@@ -1376,7 +1400,6 @@ export async function runJudge(session: JudgeSession): Promise<void> {
             excerpt: row.quote,
             rule: row.rule,
             host: session.host,
-            route: route.id,
           })
         })
         // A later prompt on another route can have moved the count on.
@@ -1398,40 +1421,27 @@ export async function runJudge(session: JudgeSession): Promise<void> {
         rmSync(files.failure, { force: true })
         continue
       }
-      if (idle) return
+      if (idle) break
       await new Promise((r) => setTimeout(r, POLL_MS))
     }
+    return "cues" in route ? null : route
   } catch (err) {
     record(
       files.failure,
       "failure",
       String(err instanceof Error ? err.message : err),
     )
+    return null
   } finally {
     rmSync(files.lock, { force: true })
   }
-}
-
-/**
- * The provider route of a session that starts (ADR-024, the review line):
- * the route of the judge's call when the judge can take the session, else
- * an empty string.
- */
-export function startRoute(
-  host: CaptureHost,
-  payload: Record<string, unknown>,
-  repoRoot: string,
-): string {
-  if (!isJudgeHost(host)) return ""
-  const route = judgeRoute(host, payload, repoRoot, true)
-  return "cues" in route ? "" : route.id
 }
 
 /** The records of one kind of each session, oldest first. */
 function judgeRecords(
   cwd: string,
   kind: RecordKind,
-): Array<{ at: string; text: string }> {
+): Array<{ name: string; at: string; text: string }> {
   const dir = privateInbox(cwd)
   let names: string[] = []
   try {
@@ -1440,8 +1450,9 @@ function judgeRecords(
     return []
   }
   return names
-    .map((name) => readJson(join(dir, name)))
-    .map((row) => ({
+    .map((name) => ({ name, row: readJson(join(dir, name)) }))
+    .map(({ name, row }) => ({
+      name,
       at: String(row.at ?? ""),
       text: String(row[RECORD_KEY[kind]] ?? ""),
     }))

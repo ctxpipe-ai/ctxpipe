@@ -4,7 +4,7 @@ import {
   type GraphqlActor,
 } from "../github-mirror.js"
 import type { GithubPrFileStatus, GithubPullRequestSnapshot } from "./types.js"
-import { GITHUB_PR_FILE_STATUSES } from "./types.js"
+import { GITHUB_PR_FILE_STATUSES, GITHUB_PR_LIST_MAX } from "./types.js"
 
 type RestClient = {
   rest: {
@@ -71,7 +71,7 @@ async function paginate<T extends Record<string, unknown>>(
   fetchPage: (page: number) => Promise<T[]>,
 ): Promise<T[]> {
   const all: T[] = []
-  for (let page = 1; page <= 20; page += 1) {
+  for (let page = 1; page <= GITHUB_PR_LIST_MAX / 100; page += 1) {
     const batch = await fetchPage(page)
     all.push(...batch)
     if (batch.length < 100) break
@@ -542,9 +542,8 @@ export async function fetchPullRequestsByNumber(input: {
 }): Promise<GithubPullRequestSnapshot[]> {
   const numbers = [...new Set(input.numbers)].filter(Number.isInteger)
   if (numbers.length === 0) return []
-  const data = await input.octokit.graphql<{
-    repository: Record<string, GraphqlPullRequest | null> | null
-  }>(
+  type Data = { repository: Record<string, GraphqlPullRequest | null> | null }
+  const read = input.octokit.graphql<Data>(
     `query PullRequestsByNumber($owner: String!, $repo: String!) {
       repository(owner: $owner, name: $repo) {
         ${numbers.map((number) => `pr${number}: pullRequest(number: ${number}) { ${PULL_REQUEST_FIELDS} }`).join("\n")}
@@ -552,6 +551,22 @@ export async function fetchPullRequestsByNumber(input: {
     }`,
     { owner: input.owner, repo: input.repo },
   )
+  // GitHub gives the other pull requests together with a NOT_FOUND error for
+  // a number that does not exist. Keep them; throw each other error.
+  const data = await read.catch((error: unknown) => {
+    const partial = (error ?? {}) as {
+      data?: Data
+      errors?: Array<{ type?: string; path?: unknown[] }>
+    }
+    if (
+      partial.data?.repository &&
+      partial.errors?.every(
+        ({ type, path }) => type === "NOT_FOUND" && path?.length === 2,
+      )
+    )
+      return partial.data
+    throw error
+  })
   return completeSnapshots({
     ...input,
     pulls: numbers.flatMap((number) => {

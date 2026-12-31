@@ -201,6 +201,14 @@ export const AuthProvider: FC<React.PropsWithChildren> = ({ children }) => {
           // The "Check your email" page already says it.
           else if (message === signUpEmailMessage) return
           else if (message === emailNotVerifiedMessage) toast.info(message)
+          // Better Auth cannot use the stored token of a linked account, for
+          // example after AUTH_SECRET changed. One id: the page asks for each
+          // linked account.
+          else if (message === "Failed to get a valid access token")
+            toast.info(
+              "We can't read the details of a linked account. Sign in with that provider again to refresh it.",
+              { id: "provider-token" },
+            )
           else if (variant === "default") toast(message)
           else toast[variant](message)
         }}

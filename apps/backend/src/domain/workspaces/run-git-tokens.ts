@@ -40,13 +40,21 @@ type RunTokenOptions = {
   revoke?: (token: string) => Promise<void>
 }
 
-/** Whose tokens: a conversation's, or an ingest shard's (its thread id). */
-type RunTokenOwner = { conversationId: string } | { ingestThreadId: string }
+/**
+ * Whose tokens: a conversation's, an ingest shard's (its thread id), or every
+ * token of the organization (`allOfOrg`, for a deleted organization).
+ */
+type RunTokenOwner =
+  | { conversationId: string }
+  | { ingestThreadId: string }
+  | { allOfOrg: true }
 
 const keyBase = (owner: RunTokenOwner) =>
-  "ingestThreadId" in owner
-    ? `${owner.ingestThreadId}:`
-    : `run:${owner.conversationId}:`
+  "allOfOrg" in owner
+    ? ""
+    : "ingestThreadId" in owner
+      ? `${owner.ingestThreadId}:`
+      : `run:${owner.conversationId}:`
 
 const storeFor = (input: RunTokenOptions) =>
   input.store ??

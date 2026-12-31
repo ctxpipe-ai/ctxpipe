@@ -23,7 +23,9 @@ same public backend origin.
 
 `AUTH_SECRET` protects sessions and encrypted auth material. Do not generate a
 new value on every deploy. A rotation can invalidate sessions. It can also
-prevent ctxpipe from reading the encrypted signing keys that you have. Plan each rotation
+prevent ctxpipe from reading the encrypted signing keys that you have. It also
+makes the stored tokens of sign-in providers unreadable: a user then authorizes
+GitHub again when ctxpipe needs their GitHub access. Plan each rotation
 as an operational change.
 
 <Callout type="warn" title="One public origin">
@@ -31,6 +33,14 @@ as an operational change.
   to the private UI service. Provider callbacks, MCP OAuth, cookies, and the API
   need one consistent origin.
 </Callout>
+
+## Who can sign up
+
+Each person who can open `AUTH_BASE_URL` can create an account and an
+organization. A person joins an existing organization only through an
+invitation. To limit the access, limit the network. On AWS, set
+[`loadBalancer.allowedCidrs`](/docs/self-hosting/deployment/aws-network), and
+include the addresses that the webhooks of your connectors come from.
 
 ## Email and password
 

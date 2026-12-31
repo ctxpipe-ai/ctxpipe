@@ -1,0 +1,5 @@
+{
+  "taskArns": [
+    "arn:aws:ecs:us-west-2:123456789012:task/ctx1898-recording2/00000000000000000000000000000003"
+  ]
+}

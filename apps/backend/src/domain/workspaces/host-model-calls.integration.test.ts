@@ -62,7 +62,7 @@ it.each(["openrouter", "azure", "bedrock"] as const)(
     vi.stubEnv("AWS_SECRET_ACCESS_KEY", "fixture-secret")
     const expected = [
       {
-        model: "anthropic/claude-haiku-4-5",
+        model: "fast",
         prompt: "Write a subject",
         reply: "Update knowledge",
       },

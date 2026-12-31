@@ -557,7 +557,13 @@ test("the nightly run plans on main, traces its plan, and the Results writer alw
   assert.match(text("codesearch"), /files\+=\(--bun/)
   for (const job of ["codesearch", "project-checks"])
     assert.match(text(job), /rerun-failed\.mjs/, job)
-  // An incremental run builds no image: an image build has no key.
+  // An incremental run builds no image: its job writes no result record, so
+  // the plan leaves each image lane out.
+  const planStep = jobs["nightly-plan"].steps.find(
+    (step) => step.name === "Plan",
+  )
+  assert.match(planStep.run, /startswith\("image-"\)/)
+  assert.match(planStep.run, /args\+=\(--exclude-lane "\$lane"\)/)
   assert.doesNotMatch(
     String(jobs["production-builds"].if),
     /'schedule' \|\|\s*\(needs\.merge-gate-plan/,

@@ -42,9 +42,14 @@ export class NetworkingConstruct extends Construct {
     const publicSubnets = props.network?.publicSubnets ?? {
       subnetType: ec2.SubnetType.PUBLIC,
     }
-    const privateSubnets = props.network?.privateSubnets ?? {
+    const selected = props.network?.privateSubnets ?? {
       subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS,
     }
+    // The first synth with `Vpc.fromLookup` has a stand-in VPC, without the
+    // groups and ids of the real one. The CDK then looks it up and synths again.
+    const privateSubnets = vpc.selectSubnets(selected).isPendingLookup
+      ? { subnets: vpc.privateSubnets }
+      : selected
 
     const appSecurityGroup = new ec2.SecurityGroup(this, "AppSecurityGroup", {
       vpc,
@@ -131,6 +136,19 @@ export class NetworkingConstruct extends Construct {
           ec2.Port.tcp(port),
           `Allow ${port} from ${peer.uniqueId}`,
         )
+
+    // Ingestion calls the app domain through the NAT gateway. In a VPC of the
+    // customer, the customer admits its address.
+    if (peers && !props.network)
+      for (const subnet of vpc.publicSubnets) {
+        const address = subnet.node.tryFindChild("EIP")
+        if (address instanceof ec2.CfnEIP)
+          alb.connections.allowFrom(
+            ec2.Peer.ipv4(`${address.ref}/32`),
+            ec2.Port.tcp(443),
+            "Ingestion through the NAT gateway",
+          )
+      }
 
     const httpListener = alb.addListener("HttpListener", {
       port: 80,

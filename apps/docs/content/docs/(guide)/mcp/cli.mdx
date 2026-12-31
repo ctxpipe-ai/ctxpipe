@@ -40,8 +40,10 @@ old limit before you approve the change.
 npx ctxpipe search "Why do we retry payments only twice?" --limit 3
 ```
 
-A hit is a preview. Replace the sample ref below with the path from the hit.
-Open the decision and follow its links to the incident or pull request.
+A hit gives the passages that match. `[…]` marks text that is left out.
+Replace the sample ref below with the path from the hit, without the line
+numbers. Open the full decision and follow its links to the incident or pull
+request.
 
 ```sh
 npx ctxpipe read -- knowledge/decisions/retries.md

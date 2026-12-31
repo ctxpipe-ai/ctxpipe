@@ -21,10 +21,12 @@ import {
   type CapturedConnectorBinding,
   lockConnectorFinalizationBinding,
 } from "../../models/connector-finalization.js"
+import { confluenceClientFor } from "../../services/confluence/client.js"
 import { parseConfluenceConfigYamlContent } from "../../services/confluence/config-yaml.js"
 import { captureConfluenceContent } from "../../services/confluence/sync.js"
 import { parsedRepoScopeSchema } from "../confluence-scope-repo-schema.js"
 import { defineWorkflow } from "../defineObservedWorkflow.js"
+import { waitWhileIngestionPaused } from "../ingestion-pause.js"
 import { workspaceConnectorMirror } from "./workspace-connector-mirror.js"
 
 const inputSchema = z.object({
@@ -40,6 +42,7 @@ const inputSchema = z.object({
 export const confluenceSyncContent = defineWorkflow(
   { name: "confluence-sync-content", schema: inputSchema },
   async ({ input, step, run }) => {
+    await waitWhileIngestionPaused(step, input.orgId)
     if (
       !(await step.run({ name: "activate-content-sync" }, () =>
         activateConnectorSync({
@@ -153,20 +156,14 @@ export const confluenceSyncContent = defineWorkflow(
           input.orgId,
           input.connectionId,
         )
+        const client = confluenceClientFor(installation, env)
         if (
-          !installation?.appSystemToken ||
-          installation.cloudId !== context.cloudId ||
-          installation.atlassianApiBaseUrl !== context.atlassianApiBaseUrl ||
-          ["revoked", "uninstalled"].includes(installation.status)
+          client?.cloudId !== context.cloudId ||
+          client.atlassianApiBaseUrl !== context.atlassianApiBaseUrl
         )
           throw new Error("Confluence authorization changed")
         return captureConfluenceContent({
-          forgeInstallation: {
-            id: installation.id,
-            cloudId: context.cloudId,
-            appSystemToken: installation.appSystemToken,
-            atlassianApiBaseUrl: context.atlassianApiBaseUrl,
-          },
+          forgeInstallation: client,
           config: context.config,
           existingPaths: context.captured.paths,
           existingBlobs: context.captured.blobs,

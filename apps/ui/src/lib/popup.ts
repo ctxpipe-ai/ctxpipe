@@ -21,6 +21,7 @@ export const PAGERDUTY_SETUP_RESULT_KEY = "pagerduty-setup-result"
 /** Draft `con_*` id for wizard: popup callback merges install with this row. */
 export const GITHUB_DRAFT_CONNECTION_KEY = "github-draft-connection-id"
 const GITHUB_POPUP_FLOW_KEY = "github-popup-flow"
+const GITHUB_SETUP_RETURN_KEY = "github-setup-return"
 
 const GITHUB_POPUP_FLOW_TTL_MS = 15 * 60 * 1000
 
@@ -29,10 +30,24 @@ type GithubPopupFlowState = {
   startedAtMs: number
 }
 
-export type GithubSetupPopupResult = { status: GithubSetupRegistrationStatus }
+export type GithubSetupPopupResult = {
+  status: GithubSetupRegistrationStatus
+  /** With `registration_failed`: what the user can do, when the backend knows it. */
+  message?: string
+}
+
+/** A Workspace whose access the user changes on GitHub, and its connection. */
+export type GithubAccessTarget = {
+  orgSlug: string
+  workspaceSlug: string
+  connectionId: string
+  installationId: number | null
+}
 
 type GithubSetupRegistrationStatus =
   | "no_result"
+  /** The connection of the `GithubAccessTarget` keeps its installation. */
+  | "unchanged"
   | "registered"
   | "registration_failed"
   /** Left for GitHub to confirm access, or for `/.github/setup`; callers do nothing. */
@@ -130,6 +145,26 @@ export function consumeGithubSetupOrgHint() {
 }
 
 /**
+ * The Workspace to go back to after a trip to GitHub in the page itself (the
+ * browser blocked the popup). It is read once, and it ends with the time of a
+ * popup flow.
+ */
+export function consumeGithubSetupReturn(): GithubAccessTarget | null {
+  if (typeof window === "undefined") return null
+  const raw = localStorage.getItem(GITHUB_SETUP_RETURN_KEY)
+  localStorage.removeItem(GITHUB_SETUP_RETURN_KEY)
+  if (!raw) return null
+  try {
+    const { startedAtMs, ...target } = JSON.parse(raw) as GithubAccessTarget & {
+      startedAtMs: number
+    }
+    return safeNowMs() - startedAtMs > GITHUB_POPUP_FLOW_TTL_MS ? null : target
+  } catch {
+    return null
+  }
+}
+
+/**
  * The GitHub authorize address of a `github_authorization_required` refusal,
  * or `null`. The page goes there only when it is the deployment's GitHub
  * authorize page: `authorizePage` from `/.auth/api/config`, GitHub's own
@@ -204,6 +239,40 @@ export function openCenteredPopup(url: string, options?: PopupOptions) {
   }
 
   popup.focus()
+  return popup
+}
+
+/**
+ * Open the install page of a GitHub App in the popup, with the state that
+ * brings the popup back to this page. Returns null when the browser blocks
+ * the popup: this page then goes to GitHub itself, and `/.github/setup` brings
+ * the user back to the Workspace of `target`.
+ */
+export function openGithubInstallPopup(
+  orgSlug: string,
+  url: string,
+  target?: GithubAccessTarget,
+) {
+  try {
+    localStorage.removeItem(GITHUB_DRAFT_CONNECTION_KEY)
+    localStorage.removeItem(GITHUB_SETUP_RESULT_KEY)
+    localStorage.removeItem(GITHUB_SETUP_RETURN_KEY)
+    // Before the open: a blocked popup unloads this page.
+    if (target)
+      localStorage.setItem(
+        GITHUB_SETUP_RETURN_KEY,
+        JSON.stringify({ ...target, startedAtMs: safeNowMs() }),
+      )
+  } catch {
+    // ignore
+  }
+  setGithubSetupOrgHint(orgSlug)
+  const popup = openCenteredPopup(
+    withGithubPopupState(url, beginGithubPopupFlow()),
+    { name: GITHUB_POPUP_NAME, width: 1120, height: 780 },
+  )
+  if (popup) localStorage.removeItem(GITHUB_SETUP_RETURN_KEY)
+  else clearGithubPopupFlow()
   return popup
 }
 
@@ -287,19 +356,44 @@ export function useWatchPopupClose() {
   }
 }
 
+/** The installation that the popup returned, or null without a result. */
+function returnedInstallationId(raw: string | null): number | null {
+  try {
+    const parsed = JSON.parse(raw ?? "null") as {
+      installationId?: number
+    } | null
+    return parsed?.installationId ?? null
+  } catch {
+    return null
+  }
+}
+
 /**
  * Reads the GitHub setup result from localStorage (written by the popup),
  * POSTs the installation registration, and invalidates the relevant query.
+ *
+ * With `target`, the user changed the access of a connection that exists. Its
+ * installation stays the same, and nothing registers, except after a new
+ * install of the App: the connection then takes the new installation.
  */
 export async function handleGithubSetupPopupResult(
   orgSlug: string,
   queryClient: QueryClient,
+  target?: GithubAccessTarget,
 ): Promise<GithubSetupPopupResult> {
   const raw = localStorage.getItem(GITHUB_SETUP_RESULT_KEY)
   localStorage.removeItem(GITHUB_SETUP_RESULT_KEY)
   const activePopupFlow = getActiveGithubPopupFlowState()
+  if (target) {
+    const returned = returnedInstallationId(raw)
+    if (returned === null || returned === target.installationId) {
+      clearGithubPopupFlow()
+      return { status: "unchanged" }
+    }
+  }
 
   let status: GithubSetupRegistrationStatus = "no_result"
+  let message: string | undefined
 
   if (raw) {
     try {
@@ -308,7 +402,8 @@ export async function handleGithubSetupPopupResult(
         connectionId?: string
         popupFlowNonce?: string
       }
-      const { installationId, connectionId, popupFlowNonce } = parsed
+      const { installationId, popupFlowNonce } = parsed
+      const connectionId = target?.connectionId ?? parsed.connectionId
       const nonceMatches =
         !activePopupFlow ||
         (typeof popupFlowNonce === "string" &&
@@ -323,6 +418,7 @@ export async function handleGithubSetupPopupResult(
             json: {
               installationId,
               ...(connectionId ? { connectionId } : {}),
+              ...(target ? { workspaceSlug: target.workspaceSlug } : {}),
             },
           })
           try {
@@ -361,10 +457,11 @@ export async function handleGithubSetupPopupResult(
           }
         }
       }
-    } catch {
+    } catch (e) {
       // Registration may fail — query invalidation below will reflect
       // current server state.
       status = "registration_failed"
+      if (e instanceof ApiError && e.status === 409) message = e.message
     }
   }
 
@@ -416,7 +513,7 @@ export async function handleGithubSetupPopupResult(
 
   clearGithubPopupFlow()
 
-  return { status }
+  return { status, message }
 }
 
 export function consumeNotionSetupPopupResult(): NotionSetupPopupResult {

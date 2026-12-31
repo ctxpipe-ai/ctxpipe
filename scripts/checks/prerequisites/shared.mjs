@@ -1,6 +1,7 @@
 import { execFileSync, spawnSync } from "node:child_process"
 import { readFileSync } from "node:fs"
 import { createRequire } from "node:module"
+import { hostname } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -86,6 +87,10 @@ export const quiet = (command, args, fix, env = process.env) => {
     throw new Error(`${command} ${args.join(" ")} failed. ${fix}`)
   }
 }
+// The label of a container that a prerequisite makes: its owner. When the
+// owner is gone, the next test run removes it (scripts/ci/test-containers.mjs).
+export const testLabel = () =>
+  `ai.ctxpipe.test=${process.env.CTXPIPE_TEST_OWNER || `${hostname()}/${process.pid}`}`
 export const required = (name, fix) => {
   if (!process.env[name]) throw new Error(`${name} is not set. ${fix}`)
   return process.env[name]

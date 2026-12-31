@@ -1,3 +1,4 @@
+import { isIngestionPaused } from "../../models/organization-plan.js"
 import {
   failStoppedUpgradeRun,
   getWorkspaceUpgradeRow,
@@ -15,6 +16,8 @@ type StartUpgradeResult =
   | { kind: "existing"; row: WorkspaceUpgradeRow }
   | { kind: "blocked"; row: WorkspaceUpgradeRow }
   | { kind: "completed"; row: WorkspaceUpgradeRow }
+  /** The plan pauses ingestion, so no re-ingestion starts (ADR-083). */
+  | { kind: "ingestion_paused" }
   | { kind: "missing" }
 
 /**
@@ -41,6 +44,8 @@ export async function startWorkspaceUpgrade(input: {
   if (row.status === UPGRADE_STATUSES.blocked) return { kind: "blocked", row }
   if (row.status === UPGRADE_STATUSES.completed)
     return { kind: "completed", row }
+  if (isReingestUpgradeKey(input.key) && (await isIngestionPaused(input.orgId)))
+    return { kind: "ingestion_paused" }
   const approvedAt = new Date().toISOString()
   const started = await transitionWorkspaceUpgradeRow({
     workspaceId: input.workspaceId,

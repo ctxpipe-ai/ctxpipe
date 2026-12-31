@@ -51,6 +51,19 @@
         }
       }
     },
+    "changed": {
+      "description": "Each changed file of the PR. `kind` says what the PR does with it (for example added, modified, deleted). The gate reads from it which test files a PR adds.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["path", "kind"],
+        "additionalProperties": {},
+        "properties": {
+          "path": { "type": "string" },
+          "kind": { "type": "string" }
+        }
+      }
+    },
     "selected": {
       "type": "array",
       "items": {

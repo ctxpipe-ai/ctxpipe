@@ -185,11 +185,14 @@ def write_html(folder):
     if len(tasks) < SMALL:
         limits += f" {len(tasks)} tasks prove that the run works. They are too few for a claim about your org: take {SMALL} tasks or more for that."
     title = f"OrgBench: {html.escape(invocation['twin'])}"
+    # The exact model of each short name in the records (`sonnet`).
+    names = {json.loads(line)["model"] for line in (folder / "runs.jsonl").read_text().splitlines() if line}
+    models = ", ".join(html.escape(invocation.get("models", {}).get(name, name)) for name in sorted(names))
     page = [
         f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>{title}</title><style>{STYLE}</style></head><body>',
         f"<h1>{title}</h1>",
         f"<p>On {len(tasks)} questions, the agent with ctxpipe scored {scores['ctx']:.3f}. The same agent with the code and the GitHub tools scored {scores['tools']:.3f}. The difference is <b>{signed(mean)}</b>, with a 95% interval of {interval(ci)}. {verdict}</p>",
-        f'<p class="note">{limits}</p>',
+        f'<p class="note">{limits} The model of the agent is {models}.</p>',
         forest(means, tasks), dumbbells(means, tasks), headroom(scores), cost_against_score(means, tasks),
         "</body></html>\n",
     ]

@@ -9,6 +9,8 @@ export type FakeSmtp = {
   mails: FakeMail[]
   /** While true, the server refuses each recipient with a 550 reply that repeats the address. */
   refuse: boolean
+  /** Runs before the server confirms a message, so a test can act while the sender waits. */
+  beforeConfirm?: () => Promise<void>
   close(): Promise<void>
 }
 
@@ -46,7 +48,10 @@ export async function startFakeSmtp(
           fake.mails.push(receive(message + buffer.slice(0, end), to))
           buffer = buffer.slice(end + 5)
           message = null
-          socket.write("250 2.0.0 Queued as TEST123\r\n")
+          const confirm = () =>
+            void socket.write("250 2.0.0 Queued as TEST123\r\n")
+          if (fake.beforeConfirm) void fake.beforeConfirm().finally(confirm)
+          else confirm()
           continue
         }
         const eol = buffer.indexOf("\r\n")

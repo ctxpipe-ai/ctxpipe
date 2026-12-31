@@ -1,4 +1,5 @@
 import { OpenAPIHono } from "@hono/zod-openapi"
+import type { MiddlewareHandler } from "hono"
 
 import type { AppEnv } from "../../app/env.js"
 import {
@@ -10,6 +11,7 @@ import {
 } from "../../auth/withAuth.js"
 import { ingestToolBridgeRoutes } from "../../domain/ingestion/ingest-tools.js"
 import { atlassianOauthCallbackRoutes } from "./atlassian-oauth-callback.js"
+import { billingRoutes } from "./billing.js"
 import { orgCapabilitiesRoutes } from "./capabilities.js"
 import { atlassianConnectorRoutes } from "./connectors-atlassian.js"
 import { buildkiteConnectorRoutes } from "./connectors-buildkite.js"
@@ -111,6 +113,10 @@ const plainConnectorScoped = new OpenAPIHono<AppEnv>()
   .use("*", requireOrgAdminOrOwner)
   .route("/", plainConnectorRoutes)
 
+const billingScoped = new OpenAPIHono<AppEnv>()
+  .use("*", requireOrgAdminOrOwner)
+  .route("/", billingRoutes)
+
 // Only the sync path: this app mounts on "/connectors" beside other routes.
 const connectionSyncScopedGate = new OpenAPIHono<AppEnv>()
 connectionSyncScopedGate.use("/:connectionId/sync", requireOrgAdminOrOwner)
@@ -148,6 +154,7 @@ function createOrgScopedV1<BasePath extends string>(
     .route("/connectors/slack", slackConnectorScoped)
     .route("/org/atlassian-oauth", orgAtlassianOauthReadRoutes)
     .route("/org/atlassian-oauth", orgAtlassianOauthAdminRoutes)
+    .route("/billing", billingScoped)
     .route("/capabilities", orgCapabilitiesRoutes)
     .route("/connectors", connectorsListRoutes)
     .route("/connectors", connectionUsageRoutes)
@@ -161,30 +168,34 @@ export type OrgScopedV1Rpc = ReturnType<
   typeof createOrgScopedV1<"/:orgSlug/api/v1">
 >
 
+/** Refuses an API key and a bearer token (also of an OAuth client), before the auth middleware reads them. */
+function browserSessionOnly(error: string): MiddlewareHandler<AppEnv> {
+  return async (c, next) => {
+    if (
+      c.req.raw.headers.has("authorization") ||
+      c.req.raw.headers.has("x-api-key")
+    ) {
+      return c.json({ error }, 403)
+    }
+    return next()
+  }
+}
+
 function createUserScopedV1() {
   return (
     new OpenAPIHono<AppEnv>()
       .basePath("/api/v1")
-      .use("/me/connected-apps/*", async (c, next) => {
-        if (
-          c.req.raw.headers.has("authorization") ||
-          c.req.raw.headers.has("x-api-key")
-        ) {
-          return c.json({ error: "Sign in to manage connected apps" }, 403)
-        }
-        return next()
-      })
+      .use(
+        "/me/connected-apps/*",
+        browserSessionOnly("Sign in to manage connected apps"),
+      )
       // Only a browser session sets the org set of a personal API key. A key
       // must not widen its own set.
-      .use("/me/api-keys/*", async (c, next) => {
-        if (
-          c.req.raw.headers.has("authorization") ||
-          c.req.raw.headers.has("x-api-key")
-        ) {
-          return c.json({ error: "Sign in to manage API keys" }, 403)
-        }
-        return next()
-      })
+      .use("/me/api-keys/*", browserSessionOnly("Sign in to manage API keys"))
+      .use(
+        "/onboarding/user",
+        browserSessionOnly("Sign in to read your onboarding state"),
+      )
       .use("*", withCookieAuth)
       .use("*", withBearerAuth)
       .use("*", requireAuth)

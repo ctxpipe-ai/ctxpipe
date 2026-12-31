@@ -10,6 +10,7 @@ import {
   zoektStagingDirFromIndexDir,
 } from "./config/paths.js"
 import { removeIndexerJobDirs } from "./domain/indexing/indexerCache.js"
+import { logRunsCutOff } from "./domain/indexSandbox/indexRun.js"
 import {
   emptyZoektHotDir,
   resetDataForLayout,
@@ -92,6 +93,7 @@ const app = createApp(env)
 
 async function shutdownResources() {
   try {
+    logRunsCutOff()
     await stopSandbox()
     await Promise.all([flushEvlog(), shutdownOtel()])
   } finally {

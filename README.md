@@ -14,8 +14,11 @@
   <a href="#get-started"><strong>Get started</strong></a> ·
   <a href="https://docs.ctxpipe.ai">Docs</a> ·
   <a href="https://www.ctxpipe.ai/blog/orgbench">OrgBench</a> ·
-  <a href="https://www.ctxpipe.ai/early-access">Hosted access</a>
+  <a href="https://www.ctxpipe.ai/request-hosted-access">Request hosted access</a>
 </p>
+
+To deploy ctxpipe to your own AWS account with an AI coding agent, give the
+agent the runbook [Deploy ctxpipe to AWS with an agent](https://docs.ctxpipe.ai/docs/self-hosting/deployment/aws-agent).
 
 ctxpipe connects your code to the tickets, docs, and discussions behind it.
 It keeps that knowledge current as linked Markdown in **a Git repository
@@ -97,13 +100,15 @@ also showed no clear difference. All eight questions used GitHub alone.
 ## Get started
 
 - **Self-host the open-source core.** Try [Docker Compose](https://docs.ctxpipe.ai/docs/self-hosting/deployment/docker)
-  or deploy with [AWS CDK](https://docs.ctxpipe.ai/docs/self-hosting/deployment/aws).
+  or deploy with [AWS CDK](https://docs.ctxpipe.ai/docs/self-hosting/deployment/aws)
+  ([with an agent](https://docs.ctxpipe.ai/docs/self-hosting/deployment/aws-agent)).
   Your deployment sends model requests directly to the provider you choose.
   Check [production readiness](https://docs.ctxpipe.ai/docs/self-hosting/production-readiness)
   before you use it in production.
-- **Use hosted ctxpipe.** [Request early access](https://www.ctxpipe.ai/early-access)
-  or [book a demo](https://cal.com/ctxpipe/30min). See
-  [what we read, store, and send to model providers](https://docs.ctxpipe.ai/docs/resources/data-processing).
+- **Use hosted ctxpipe.** [Request hosted access](https://www.ctxpipe.ai/request-hosted-access)
+  or [book a demo](https://cal.com/ctxpipe/30min). Review
+  [hosted security](https://docs.ctxpipe.ai/docs/resources/security) and
+  [data and privacy](https://docs.ctxpipe.ai/docs/resources/data-processing).
 
 ### Search from a terminal
 

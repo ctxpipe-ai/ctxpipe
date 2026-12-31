@@ -22,7 +22,12 @@ import { formatHealthLine } from "@/features/workspace-upgrades/upgrade-copy"
 import { pollWhileOk } from "@/lib/api-result"
 import { workspaceCreatedFlag } from "@/lib/session-flags"
 
-import { WRITE_CHECK_POLL_CAP_MS, writeCheckInFlight } from "./projection"
+import {
+  SLOW_POLL_MS,
+  WRITE_CHECK_POLL_CAP_MS,
+  writeAccessPollMs,
+  writeCheckInFlight,
+} from "./projection"
 import {
   createWorkspace,
   workspaceDetailOptions,
@@ -33,6 +38,7 @@ import {
   WorkspaceRepositoryPicker,
   WorkspaceRepositoryPickerSkeleton,
 } from "./WorkspaceRepositoryPicker"
+import { WriteAccessFix, WriteAccessReason } from "./WriteAccessFix"
 
 /**
  * The fixed part of Add Workspace: the heading, the two steps, and the card of
@@ -248,26 +254,32 @@ function AddSourcesStep(props: {
     updatedAt - startedAt < WRITE_CHECK_POLL_CAP_MS
   const detailQuery = useQuery({
     ...workspaceDetailOptions(orgSlug, workspaceSlug),
-    refetchInterval: (query) =>
-      query.state.data &&
-      writeCheckInFlight(query.state.data) &&
-      withinCap(query.state.dataUpdatedAt)
-        ? pollWhileOk(2000)(query)
-        : false,
+    refetchInterval: (query) => {
+      const { data, dataUpdatedAt } = query.state
+      const ms =
+        data != null &&
+        writeAccessPollMs(data, { stalled: !withinCap(dataUpdatedAt) })
+      return ms ? pollWhileOk(ms)(query) : false
+    },
   })
   const workspace = detailQuery.data
   const writeCheckPending = !workspace || writeCheckInFlight(workspace)
   const upgradesQuery = useQuery({
     ...workspaceUpgradesOptions(orgSlug, workspaceSlug),
     enabled: !writeCheckPending && workspace.conversationWritable !== false,
-    // The repository has no format yet: poll fast, up to the cap. Once the
-    // format is known, the upgrades poll follows an upgrade item.
-    refetchInterval: (query) =>
-      query.state.data?.formatVersion === null
-        ? withinCap(query.state.dataUpdatedAt)
+    // The repository has no format yet: poll fast, up to the cap. A format file
+    // that is not valid waits for a person, so poll slowly. Once the format is
+    // known, the upgrades poll follows an upgrade item.
+    refetchInterval: (query) => {
+      const format = query.state.data?.formatVersion
+      if (format === null)
+        return withinCap(query.state.dataUpdatedAt)
           ? pollWhileOk(2000)(query)
           : false
-        : upgradesRefetchInterval(query),
+      return format !== undefined && format < 0
+        ? pollWhileOk(SLOW_POLL_MS)(query)
+        : upgradesRefetchInterval(query)
+    },
   })
   const upgrades = upgradesQuery.data
   // With nothing chosen yet, "Add repositories" in Sources is the one primary
@@ -299,26 +311,23 @@ function AddSourcesStep(props: {
           Try again, or open the Workspace and add sources in Settings.
         </InlineAlert>
       )
-    if (writeCheckPending)
-      return withinCap(detailQuery.dataUpdatedAt) ? (
+    if (!workspace || writeCheckPending)
+      return !workspace || withinCap(detailQuery.dataUpdatedAt) ? (
         <InlineLoader label="Checking write access" />
       ) : (
         <InlineAlert
           variant="warning"
           title="Still checking write access"
           actions={
-            <Button
-              variant="secondary"
-              onPress={() => {
-                setStartedAt(Date.now())
-                void detailQuery.refetch()
-              }}
-            >
-              Retry
-            </Button>
+            <WriteAccessFix
+              orgSlug={orgSlug}
+              workspace={workspace}
+              stalled
+              onCheck={() => setStartedAt(Date.now())}
+            />
           }
         >
-          The check takes longer than usual. Try again, or open the Workspace
+          The check takes longer than usual. Check again, or open the Workspace
           and add sources in Settings later.
         </InlineAlert>
       )
@@ -331,8 +340,17 @@ function AddSourcesStep(props: {
               ? "Could not check write access"
               : "Read-only"
           }
+          actions={
+            workspace.writeAccessFix ? (
+              <WriteAccessFix
+                orgSlug={orgSlug}
+                workspace={workspace}
+                onCheck={() => setStartedAt(Date.now())}
+              />
+            ) : null
+          }
         >
-          {workspace.readOnlyReason}
+          <WriteAccessReason workspace={workspace} />
         </InlineAlert>
       )
     if (!upgrades || upgrades.formatVersion === null)
@@ -364,7 +382,19 @@ function AddSourcesStep(props: {
     const { formatVersion, codeFormat } = upgrades
     if (formatVersion < 0 || formatVersion > codeFormat)
       return (
-        <InlineAlert variant="warning" title="Read-only">
+        <InlineAlert
+          variant="warning"
+          title="Read-only"
+          actions={
+            formatVersion < 0 ? (
+              <WriteAccessFix
+                orgSlug={orgSlug}
+                workspace={{ ...workspace, writeAccessFix: "format_file" }}
+                onCheck={() => setStartedAt(Date.now())}
+              />
+            ) : null
+          }
+        >
           {formatHealthLine(formatVersion, codeFormat)}
         </InlineAlert>
       )

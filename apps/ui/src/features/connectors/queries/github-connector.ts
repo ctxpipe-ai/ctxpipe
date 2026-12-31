@@ -75,7 +75,7 @@ export async function fetchGithubInstallationSummary(
   return readApiJson(res, { message: "Failed to check GitHub installation" })
 }
 
-export async function fetchGithubSetupLinkState(
+async function fetchGithubSetupLinkState(
   orgSlug: string,
 ): Promise<"linked" | "unlinked"> {
   const res = await client[":orgSlug"].api.v1.github.installation.$get({

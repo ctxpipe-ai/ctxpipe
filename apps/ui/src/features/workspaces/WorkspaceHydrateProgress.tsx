@@ -6,7 +6,7 @@ import { InlineAlert } from "@/components/ui/InlineAlert"
 import { TechnicalDetail } from "@/components/ui/TechnicalDetail"
 import { TitleBlock } from "@/components/ui/TitleBlock"
 
-import { workspaceHydrateView } from "./projection"
+import { isNoAccessError, workspaceHydrateView } from "./projection"
 import { retryPrepareWorkspace, workspaceKeys } from "./queries"
 import type { Workspace } from "./types"
 
@@ -38,7 +38,7 @@ export function HydrateFailureReason(props: {
   tone: "error" | "muted"
 }) {
   const { orgSlug, hydrateError } = props
-  if (hydrateError?.startsWith("ctxpipe has no access to this repository.")) {
+  if (isNoAccessError(hydrateError)) {
     return (
       <p className="type-body">
         {hydrateError}{" "}

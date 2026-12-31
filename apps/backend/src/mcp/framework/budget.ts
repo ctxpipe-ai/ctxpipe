@@ -48,6 +48,18 @@ export function truncateText(text: string, maxChars: number): string {
 const RESERVED_TOKENS = 100
 const RESERVED_CHARS = 600
 
+/** True when a result is inside `budget`, with room for the reserve. */
+export function fitsBudget(
+  structured: Record<string, unknown>,
+  { maxTokens, maxChars }: PartBudget,
+): boolean {
+  const size = measureResult(structured)
+  return (
+    size.tokens <= maxTokens - RESERVED_TOKENS &&
+    size.chars <= maxChars - RESERVED_CHARS
+  )
+}
+
 /** A string shorter than this does not shrink any more. */
 const SHRINK_FLOOR = 16
 
@@ -114,13 +126,8 @@ export function fitPage<T>(
   const start = options.offset ?? 0
   const shrink = options.shrink ?? shrinkItem
   const maxChars = Math.min(options.maxChars ?? HARD_CAP_CHARS, HARD_CAP_CHARS)
-  const fits = (page: T[]): boolean => {
-    const size = measureResult(options.result(page))
-    return (
-      size.tokens <= options.maxTokens - RESERVED_TOKENS &&
-      size.chars <= maxChars - RESERVED_CHARS
-    )
-  }
+  const fits = (page: T[]): boolean =>
+    fitsBudget(options.result(page), { maxTokens: options.maxTokens, maxChars })
 
   // Each item is on the wire at least once as JSON, so items past the cap
   // cannot fit and need no measure.

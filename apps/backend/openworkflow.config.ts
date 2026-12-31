@@ -3,11 +3,16 @@ import { getHeapStatistics } from "node:v8"
 import "./src/observability/register.js"
 import { defineConfig } from "@openworkflow/cli"
 
+import { deleteExpiredAuditEvents } from "./src/auth/audit-events.js"
 import { initDb } from "./src/db/client.js"
 import { startCrmIntakeSender } from "./src/domain/crm-intake.js"
 import { writeModelCosts } from "./src/domain/model-cost-writer.js"
+import { startNitroBroker } from "./src/domain/workspaces/nitro-runtime.js"
 import { refuseVercelSandboxRows } from "./src/domain/workspaces/sandbox-provider.js"
-import { checkKnowledgePlaneModelSettings } from "./src/knowledge-plane/model-settings.js"
+import {
+  checkKnowledgePlaneModelSettings,
+  checkModelSettings,
+} from "./src/knowledge-plane/model-settings.js"
 import { createLogger, flushEvlog, log } from "./src/observability/logger.js"
 import { shutdownOtel } from "./src/observability/otel.js"
 import { parseOpenWorkflowConcurrency } from "./src/openworkflow/codesearchCapacity.js"
@@ -29,9 +34,14 @@ initDb(databaseUrl)
 // Before the worker schedules or runs a job: the config throws, so the CLI
 // does not start the worker.
 await refuseVercelSandboxRows()
+// Nitro: the pool of agent tasks and its sweep (ADR-082). A failed start
+// logs an error and tries again each minute.
+void startNitroBroker()
 // The plane serves each org. Model settings that cannot reach OpenRouter
 // (planeModelsReachable) log one error here.
 checkKnowledgePlaneModelSettings()
+// A model setting with no default for the chosen provider logs its name.
+checkModelSettings()
 // Queue depth for the dashboard (OTel). A hosted deployment sets
 // DEPLOYMENT_ENVIRONMENT and also gets the CloudWatch EMF line that its
 // worker autoscaling reads; self-host leaves it unset.
@@ -112,6 +122,10 @@ armTipChecks()
 startCrmIntakeSender()
 // The model cost of each organization, once a minute (CTX-2153).
 setInterval(() => void writeModelCosts(), 60_000).unref()
+// Delete the audit events that are older than the retention period (ADR-084),
+// at start and once an hour.
+void deleteExpiredAuditEvents()
+setInterval(() => void deleteExpiredAuditEvents(), 60 * 60_000).unref()
 // Name the running step in the logs when memory nears its limit (CTX-1615).
 // A step can fill the memory in seconds, so check each second.
 setInterval(memoryPressureCheck(workerMemoryBytes()), 1000).unref()

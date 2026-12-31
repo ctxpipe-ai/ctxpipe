@@ -1,5 +1,9 @@
-import type { SourceProvider } from "backend/domain/workspace-sources/sources-file"
+import {
+  type SourceProvider,
+  sourceProviderSchema,
+} from "backend/domain/workspace-sources/sources-file"
 import { delay, HttpResponse, http } from "msw"
+import { z } from "zod"
 
 import type { OrgConnectionListItem } from "@/features/connectors/queries/org-connections"
 import type {
@@ -83,7 +87,7 @@ export function workspaceSourceChangeHandlers(
     path: string
     query?: Record<string, string>
     body: unknown
-  }[] = [],
+  }[],
 ) {
   const answer = async ({ request }: { request: Request }) => {
     const url = new URL(request.url)
@@ -208,15 +212,32 @@ export function connectionUsageItem(
   }
 }
 
-/**
- * The add to a Workspace that has no source yet: the empty sources read and
- * the change handlers, which record each request in `calls`.
- */
+/** The Workspace lists the open pull request after the add. */
 export function workspaceSourceAddHandlers(
   calls: Parameters<typeof workspaceSourceChangeHandlers>[0],
 ) {
   return [
-    workspaceSourcesHandler(workspaceSourceList()),
+    workspaceSourcesHandler(() => {
+      if (!calls[0]) return workspaceSourceList()
+      const {
+        source: { provider },
+      } = z
+        .object({
+          source: z.object({ provider: sourceProviderSchema }),
+        })
+        .parse(calls[0].body)
+      return workspaceSourceList({
+        pendingChanges: [
+          {
+            path: `sources/${provider}/new.md`,
+            provider,
+            action: "add",
+            pullRequestUrl: "https://github.com/acme/docs/pull/7",
+            createdAt: "2026-10-14T11:53:09Z",
+          },
+        ],
+      })
+    }),
     ...workspaceSourceChangeHandlers(calls),
   ]
 }

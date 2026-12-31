@@ -20,6 +20,7 @@ import { followLinksInputShape } from "../../src/mcp/tools/follow-links.js"
 import {
   SEARCH_PAGE_LIMIT,
   searchKnowledgePage,
+  pageHits,
 } from "../../src/mcp/tools/search-knowledge.js"
 import {
   getKnowledgeState,
@@ -144,8 +145,8 @@ const searchPageSchema = z.looseObject({
     z.looseObject({
       ref: z.string(),
       title: z.string().nullable(),
-      source: z.string(),
-      snippet: z.string(),
+      /** The best chunk, only in a run from before the full passages. */
+      snippet: z.string().optional(),
     }),
   ),
 })
@@ -156,7 +157,14 @@ const armAnswerSchema = z.object({
   arm: z.enum(ARMS),
   question: z.string(),
   search: z.union([
-    rankedSchema.extend({ page: searchPageSchema.optional() }),
+    rankedSchema.extend({
+      page: searchPageSchema.optional(),
+      /**
+       * The stored text of the best chunk of each hit of `page`. Absent in a
+       * run whose page has it as `snippet`.
+       */
+      bestChunks: z.array(z.string()).optional(),
+    }),
     callFailureSchema,
   ]),
   /** Only for a question with seeds. */
@@ -478,19 +486,28 @@ async function ask(
       query: question.text,
       // The most that a search gives: search recall@50 reads all of it.
       limit: 50,
+      openings: true,
       ...(question.updatedAfter
         ? { updatedAfter: new Date(question.updatedAfter) }
         : {}),
     })
+    const hits = await pageHits(
+      {
+        orgId: target.org.id,
+        heads: [{ workspaceId: target.workspace.id, ...target.head }],
+      },
+      result.hits,
+      { offset: 0, limit: SEARCH_PAGE_LIMIT },
+    )
     const latencyMs = performance.now() - started
     quiet.after()
     const page = searchKnowledgePage({
-      hits: result.hits,
+      hits,
+      total: result.hits.length,
       query: question.text,
       workspace: { ...target.workspace, served: target.served },
       partialReason: result.partialReason,
       offset: 0,
-      limit: SEARCH_PAGE_LIMIT,
     })
     search = {
       refs: result.hits.map((hit) => hit.path),
@@ -499,6 +516,10 @@ async function ask(
       latencyMs,
       ...quietBefore,
       page,
+      bestChunks: page.hits.map(
+        ({ ref }) =>
+          result.hits.find((hit) => hit.path === ref)?.passages[0].text ?? "",
+      ),
     }
   } catch (error) {
     search = {

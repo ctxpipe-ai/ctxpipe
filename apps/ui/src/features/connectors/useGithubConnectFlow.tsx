@@ -14,18 +14,12 @@ import {
   githubConnectorKeys,
 } from "@/features/connectors/queries/github-connector"
 import {
-  beginGithubPopupFlow,
-  clearGithubPopupFlow,
-  GITHUB_DRAFT_CONNECTION_KEY,
-  GITHUB_POPUP_NAME,
   GITHUB_SETUP_RESULT_KEY,
   GITHUB_SETUP_RESULT_MESSAGE,
   type GithubSetupPopupResult,
   handleGithubSetupPopupResult,
-  openCenteredPopup,
-  setGithubSetupOrgHint,
+  openGithubInstallPopup,
   useWatchPopupClose,
-  withGithubPopupState,
 } from "@/lib/popup"
 import { useGithubConnectorBootstrap } from "@/lib/useGithubConnectorBootstrap"
 
@@ -118,27 +112,11 @@ export function useGithubConnectFlow({
 
   const openManagedInstallPopup = useCallback(
     (url: string) => {
-      try {
-        localStorage.removeItem(GITHUB_DRAFT_CONNECTION_KEY)
-        localStorage.removeItem(GITHUB_SETUP_RESULT_KEY)
-      } catch {
-        // ignore
-      }
-      setGithubSetupOrgHint(orgSlug)
       setInstallStarting(true)
-      const popupFlowNonce = beginGithubPopupFlow()
-      const installUrl = withGithubPopupState(url, popupFlowNonce)
-      const popup = openCenteredPopup(installUrl, {
-        name: GITHUB_POPUP_NAME,
-        width: 1120,
-        height: 780,
-      })
+      const popup = openGithubInstallPopup(orgSlug, url)
       // A blocked popup makes the page itself go to GitHub, so the button
       // stays in progress until the page unloads.
-      if (!popup) {
-        clearGithubPopupFlow()
-        return
-      }
+      if (!popup) return
       watchPopupClose(
         popup,
         () => {

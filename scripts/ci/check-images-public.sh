@@ -8,9 +8,9 @@
 set -euo pipefail
 
 tag="${1:?usage: check-images-public.sh <tag>}"
-construct="$(dirname "$0")/../../packages/aws-cdk/src/internal/task-definitions-construct.ts"
+construct="$(dirname "$0")/../../packages/aws-cdk/src"
 # With pipefail, a construct with no GHCR image stops the script here.
-images="$(grep -o 'ghcr\.io/ctxpipe-ai/[a-z-]*' "$construct" | sed 's|^ghcr\.io/||' | sort -u)"
+images="$(grep -rhoE --include='*.ts' --exclude='*.test.ts' 'ghcr\.io/ctxpipe-ai/[a-z-]+' "$construct" | sed 's|^ghcr\.io/||' | sort -u)"
 
 failed=0
 for image in $images; do

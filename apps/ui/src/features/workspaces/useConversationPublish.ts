@@ -4,6 +4,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query"
+import { useState } from "react"
 import { toast } from "sonner"
 
 import type { ConversationDetail } from "@/features/chat/types"
@@ -12,7 +13,6 @@ import {
   conversationCommitPushEnabled,
   conversationPublishErrorMessage,
   conversationPullRequestAction,
-  conversationPullRequestVisible,
 } from "./conversationPublish"
 import {
   conversationGitStatusOptions,
@@ -47,9 +47,10 @@ export function useConversationPublish(input: {
   workspaceId: string
   title: string
   statusEnabled: boolean
+  /** The conversation has a pull request, so its state is read. */
   pullEnabled: boolean
-  fallbackPrState?: string | null
-  fallbackPullUrl?: string | null
+  /** The session branch, known without a running sandbox. */
+  lastBranch?: string | null
   /** The session branch is on GitHub (known without a running sandbox). */
   published?: boolean
 }) {
@@ -69,6 +70,11 @@ export function useConversationPublish(input: {
   const pullQuery = useQuery(
     conversationPullRequestOptions(orgSlug, conversationId, pullEnabled),
   )
+  const status = statusQuery.data ?? null
+  const branch = status?.branch ?? input.lastBranch
+  // The branch that the server refused as merged. The page can learn of the
+  // merge from this refusal only, so it stays after the error goes.
+  const [mergedBranch, setMergedBranch] = useState<string | null>(null)
   const pushKey = conversationPushMutationKey(orgSlug, conversationId)
   const createPrKey = conversationCreatePrMutationKey(orgSlug, conversationId)
 
@@ -115,6 +121,7 @@ export function useConversationPublish(input: {
       createConversationPullRequest(orgSlug, conversationId, { title }),
     onError: (error) => {
       toast.error(conversationPublishErrorMessage("Create PR", error))
+      if (error.message === "pr_merged") setMergedBranch(branch ?? null)
     },
     onSuccess: (result) => {
       queryClient.setQueryData<ConversationDetail>(
@@ -127,8 +134,6 @@ export function useConversationPublish(input: {
                   ...old.conversation,
                   lastBranch: result.branch,
                   lastChatPrNumber: result.prNumber,
-                  lastChatPrUrl: result.pullUrl,
-                  prState: result.prState,
                 },
               }
             : old,
@@ -151,11 +156,30 @@ export function useConversationPublish(input: {
 
   const pushPending = useIsMutating({ mutationKey: pushKey }) > 0
   const createPrPending = useIsMutating({ mutationKey: createPrKey }) > 0
-  const status = statusQuery.data ?? null
-  const pullAction = conversationPullRequestAction(
-    pullQuery.data?.prState ?? input.fallbackPrState,
-  )
+  const pull = pullEnabled ? pullQuery.data : null
+  const publishError = pushMutation.error
+    ? conversationPublishErrorMessage("Sync", pushMutation.error)
+    : createPrMutation.error
+      ? conversationPublishErrorMessage("Create PR", createPrMutation.error)
+      : null
+  const branchAction =
+    mergedBranch && mergedBranch === branch
+      ? null
+      : conversationPullRequestAction({
+          status,
+          pull,
+          published: input.published,
+        })
   const commitEnabled = conversationCommitPushEnabled(status)
+
+  /**
+   * A new try or a new message can fix the cause, so the old error must not
+   * stay. A step that still runs keeps its state, so its error can show.
+   */
+  const clearError = () => {
+    if (pushMutation.isError) pushMutation.reset()
+    if (createPrMutation.isError) createPrMutation.reset()
+  }
 
   const chrome: ConversationCtaChrome = {
     commitPush: {
@@ -163,23 +187,21 @@ export function useConversationPublish(input: {
       enabled: commitEnabled,
       pending: pushPending,
       onPress: () => {
+        clearError()
         pushMutation.mutate()
       },
     },
     pullRequest: {
-      visible:
-        conversationPullRequestVisible(status, pullAction) ||
-        // Without a running sandbox the pushed branch is still publishable.
-        (!status && Boolean(input.published)) ||
-        createPrPending,
-      action: pullAction,
+      action: createPrPending ? "create" : branchAction,
       pending: createPrPending,
-      href: pullQuery.data?.pullUrl ?? input.fallbackPullUrl ?? null,
+      href: pull?.pullUrl,
       onPress: () => {
+        clearError()
         createPrMutation.mutate()
       },
     },
+    error: publishError,
   }
 
-  return { status, chrome }
+  return { status, chrome, clearError }
 }

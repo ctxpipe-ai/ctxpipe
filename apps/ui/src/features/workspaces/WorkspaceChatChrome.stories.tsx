@@ -39,6 +39,7 @@ const meta = preview.meta({
   args: {
     workspace: docsWorkspace,
     title: "Billing structure",
+    onOpenSettings: fn(),
     // The header sits above the thread of the conversation, as in the chat.
     children: (
       <ConversationThread
@@ -61,18 +62,26 @@ export const Writable = meta.story()
 
 /**
  * Chat header of a Workspace conversation above its thread: the GitHub App
- * cannot write to the repository, so a Read-only badge shows.
+ * cannot write to the repository, so a Read-only badge shows. The badge is a
+ * button that opens the settings.
  */
 export const ReadOnly = meta.story({
   args: {
     workspace: readOnlyWorkspace,
     title: "Billing structure",
   },
-  play: async ({ canvasElement }) => {
-    const pill = await within(canvasElement).findByText("Read-only")
+  play: async ({ canvasElement, args }) => {
     // Assistive tech gets the reason without the hover popup.
-    await expect(pill).toHaveTextContent(
-      "The GitHub App cannot write to this repository.",
+    const badge = await within(canvasElement).findByRole("button", {
+      name: /^Read-only ?: The GitHub App cannot write to this repository\..*Open settings$/,
+    })
+    await userEvent.click(badge)
+    await expect(args.onOpenSettings).toHaveBeenCalledOnce()
+    await userEvent.unhover(badge)
+    await waitFor(() =>
+      expect(
+        within(canvasElement.ownerDocument.body).queryByRole("tooltip"),
+      ).toBeNull(),
     )
   },
 })
@@ -87,6 +96,7 @@ export const ProtectedDefaultBranch = meta.story({
     workspace: {
       ...readOnlyWorkspace,
       conversationWritable: true,
+      writeAccessFix: null,
       readOnlyReason:
         "The default branch is protected. Jobs cannot push it; conversation chat can still push a session branch and open a pull request.",
     },
@@ -148,7 +158,6 @@ export const DirtyCommitPush = meta.story({
         onPress: () => {},
       },
       pullRequest: {
-        visible: true,
         action: "create",
         pending: false,
         onPress: () => {},
@@ -185,7 +194,6 @@ export const SyncDisabled = meta.story({
         onPress: () => {},
       },
       pullRequest: {
-        visible: true,
         action: "create",
         pending: false,
         onPress: () => {},
@@ -218,7 +226,6 @@ export const CommittedCreatePrOnly = meta.story({
         onPress: () => {},
       },
       pullRequest: {
-        visible: true,
         action: "create",
         pending: false,
         onPress: () => {},
@@ -257,7 +264,6 @@ export const BaseBranchLabel = meta.story({
         onPress: () => {},
       },
       pullRequest: {
-        visible: true,
         action: "create",
         pending: false,
         onPress: () => {},
@@ -291,8 +297,7 @@ export const CleanNoPublishActions = meta.story({
         onPress: () => {},
       },
       pullRequest: {
-        visible: false,
-        action: "create",
+        action: null,
         pending: false,
         onPress: () => {},
       },
@@ -330,7 +335,6 @@ export const Pushing = meta.story({
         onPress: () => {},
       },
       pullRequest: {
-        visible: true,
         action: "create",
         pending: false,
         onPress: () => {},
@@ -364,7 +368,6 @@ export const CreatingPr = meta.story({
         onPress: () => {},
       },
       pullRequest: {
-        visible: true,
         action: "create",
         pending: true,
         onPress: () => {},
@@ -399,7 +402,6 @@ export const ShowPr = meta.story({
         onPress: () => {},
       },
       pullRequest: {
-        visible: true,
         action: "show",
         pending: false,
         href: "https://github.com/acme/docs/pull/41",
@@ -453,7 +455,6 @@ export const CommitPushWithOpenPr = meta.story({
         onPress: fn(),
       },
       pullRequest: {
-        visible: true,
         action: "show",
         pending: false,
         href: "https://github.com/acme/docs/pull/41",
@@ -519,7 +520,6 @@ const syncCta = {
     onPress: () => {},
   },
   pullRequest: {
-    visible: true,
     action: "create" as const,
     pending: false,
     onPress: () => {},
@@ -603,7 +603,6 @@ export const BranchLabel = meta.story({
 })
 
 const prCta = {
-  visible: true,
   action: "show" as const,
   pending: false,
   href: "https://github.com/acme/docs/pull/41",
@@ -649,7 +648,7 @@ export const DirtyShowsOnlySync = meta.story({
   args: {
     cta: {
       ...syncCta,
-      pullRequest: { ...prCta, visible: true, action: "create" },
+      pullRequest: { ...prCta, action: "create" },
     },
   },
   play: async ({ canvasElement }) => {

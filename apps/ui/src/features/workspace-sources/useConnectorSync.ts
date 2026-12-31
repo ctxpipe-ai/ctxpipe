@@ -1,24 +1,14 @@
 import { useMutation, useQuery } from "@tanstack/react-query"
-import type { SourceProvider } from "backend/domain/workspace-sources/sources-file"
+import {
+  SOURCE_SCOPES,
+  type SourceProvider,
+} from "backend/domain/workspace-sources/sources-file"
 import { toast } from "sonner"
 
 import { useOrgMemberRole } from "@/lib/org-member-role"
 import { isAdminRole } from "@/lib/session-user"
 
 import { connectionUsageOptions, syncConnectionNow } from "./queries"
-
-/**
- * The providers whose sources sync content on a schedule. GitHub sources
- * read the repositories as they are; Slack captures messages on demand.
- */
-const SYNCED_PROVIDERS: ReadonlySet<SourceProvider> = new Set([
-  "confluence",
-  "linear",
-  "notion",
-  "pagerduty",
-  "buildkite",
-  "plain",
-])
 
 /**
  * "Sync now" in a connector card menu. Only an org admin or owner can start
@@ -31,7 +21,7 @@ export function useConnectorSync(input: {
   provider: SourceProvider
 }): { start: () => void; isPending: boolean } | undefined {
   const { orgSlug, connectionId, provider } = input
-  const synced = SYNCED_PROVIDERS.has(provider)
+  const synced = SOURCE_SCOPES[provider].syncsContent
   const usageQuery = useQuery({
     ...connectionUsageOptions(orgSlug, connectionId),
     enabled: synced,

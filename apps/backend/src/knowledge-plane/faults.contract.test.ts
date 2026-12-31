@@ -486,6 +486,7 @@ it(
         "relations",
         "relations_in",
         "doc_refs",
+        "file_changes",
         "trees",
       ])
         await admin.command({

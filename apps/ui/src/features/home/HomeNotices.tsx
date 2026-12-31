@@ -4,14 +4,14 @@ import {
   type TablerIcon,
 } from "@tabler/icons-react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { useNavigate } from "@tanstack/react-router"
 import { type ReactNode, useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/Button"
+import { Link as TextLink } from "@/components/ui/Link"
 import { TechnicalDetail } from "@/components/ui/TechnicalDetail"
 import { ToastStack } from "@/components/ui/ToastStack"
-import { workspaceUpgradesHref } from "@/features/workspace-upgrades/format-gate"
+import { workspaceSettingsHref } from "@/features/workspace-upgrades/format-gate"
 import {
   automaticUpgradesJobOptions,
   saveWorkspaceUpgradeMode,
@@ -20,6 +20,7 @@ import {
 } from "@/features/workspace-upgrades/queries"
 import {
   MEMBER_ASK_ADMIN,
+  upgradeFailedTitle,
   upgradeToastLine,
 } from "@/features/workspace-upgrades/upgrade-copy"
 import {
@@ -30,12 +31,14 @@ import { useStartWorkspaceUpgrade } from "@/features/workspace-upgrades/use-star
 import {
   skippedFileCopy,
   skippedFileFixable,
+  skippedFileInGit,
   skippedFilesFixPrompt,
 } from "@/features/workspaces/skipped-files"
 import type {
   Workspace,
   WorkspaceSkippedFile,
 } from "@/features/workspaces/types"
+import { plural } from "@/lib/format"
 import { useIsOrgAdmin } from "@/lib/org-member-role"
 import {
   withDismissedUpgrade,
@@ -52,8 +55,8 @@ import { useHomeNotices } from "./use-home-notices"
  * the member line.
  *
  * The toast has a title and one short line. The full description stays in
- * Workspace settings, Status, which keeps the item and its state after the
- * toast goes.
+ * Workspace settings, which keeps the item and its state after the toast
+ * goes.
  *
  * Always update answers at once. The server saves the setting and then
  * starts the upgrade, also when the user leaves Home. The toast follows the
@@ -95,21 +98,21 @@ function UpgradeToast(props: {
       !job.isError)
   const saveFailed = jobStatus === "failed"
   const busy = startOnce.isPending || saving
-  const title = `${workspace.displayName} upgrade available`
   // One Workspace can have two items: the buttons name the item too.
   const label = `${workspace.displayName}, ${item.title}`
   return (
     <NoticeToast
       icon={IconCircleArrowUp}
       iconClassName="text-teal-300"
-      title={title}
+      href={workspaceSettingsHref(orgSlug, workspace.slug)}
+      title={`${workspace.displayName}: ${item.title}`}
       description={
         <>
           <p className="type-meta">
             {saving
               ? "ctxpipe saves the setting. It starts the upgrade when the setting is saved. You can leave this page."
               : saveFailed
-                ? "ctxpipe could not save the setting. Press Update once to start the upgrade now, or press Review upgrade."
+                ? "ctxpipe could not save the setting. Press Update once to start the upgrade now, or press Open settings."
                 : jobStatus === "completed"
                   ? "ctxpipe saved the setting. The upgrade starts in a moment."
                   : upgradeToastLine(item)}
@@ -150,11 +153,7 @@ function UpgradeToast(props: {
             Always update
           </Button>
           {saveFailed ? (
-            <ReviewUpgradeButton
-              orgSlug={orgSlug}
-              workspaceSlug={workspace.slug}
-              label={label}
-            />
+            <OpenSettingsButton orgSlug={orgSlug} workspace={workspace} />
           ) : null}
           <Button
             variant="quiet"
@@ -173,7 +172,8 @@ function UpgradeToast(props: {
 
 /**
  * The body of a notice toast: the icon, the title, the description and the
- * actions (the children). The title and the description have their roles with
+ * actions (the children). The title is the title of the same item in the list
+ * of Workspace settings, and it opens that list. The title and the description have their roles with
  * the cap trim and the `pair` space between them. The icon centers on the
  * title (`cap-icon`), so the space around the text is the padding of the
  * toast. The description can hold more than one paragraph: each paragraph
@@ -182,7 +182,9 @@ function UpgradeToast(props: {
 function NoticeToast(props: {
   icon: TablerIcon
   iconClassName: string
-  title: ReactNode
+  /** The Workspace settings of the notice. */
+  href: string
+  title: string
   description?: ReactNode
   children?: ReactNode
 }) {
@@ -197,7 +199,11 @@ function NoticeToast(props: {
           aria-hidden
         />
         <div className="flex min-w-0 grow flex-col gap-pair">
-          <p className="type-label">{props.title}</p>
+          <p className="type-label">
+            <TextLink href={props.href} variant="secondary">
+              {props.title}
+            </TextLink>
+          </p>
           {props.description ? (
             <div className="flex flex-col gap-related text-xs text-muted-foreground">
               {props.description}
@@ -210,19 +216,19 @@ function NoticeToast(props: {
   )
 }
 
-function ReviewUpgradeButton(props: {
+function OpenSettingsButton(props: {
   orgSlug: string
-  workspaceSlug: string
-  label: string
+  workspace: Pick<Workspace, "slug" | "displayName">
 }) {
+  const { orgSlug, workspace } = props
   return (
     <Button
       variant="secondary"
       size="sm"
-      href={workspaceUpgradesHref(props.orgSlug, props.workspaceSlug)}
-      aria-label={`Review upgrade: ${props.label}`}
+      href={workspaceSettingsHref(orgSlug, workspace.slug)}
+      aria-label={`Open settings: ${workspace.displayName}`}
     >
-      Review upgrade
+      Open settings
     </Button>
   )
 }
@@ -230,8 +236,8 @@ function ReviewUpgradeButton(props: {
 /**
  * One failed upgrade. A failure with a repeatable cause fails again on a
  * retry, so the toast offers no Update once and no Always update (CTX-936).
- * It shows the cause and two next steps: ask the agent, or review the upgrade,
- * where the card names the step that failed and the fix. Every role sees it.
+ * It shows the cause and two next steps: ask the agent, or open Workspace
+ * settings, which names the step that failed and the fix. Every role sees it.
  */
 function FailedUpgradeToast(props: {
   orgSlug: string
@@ -249,7 +255,8 @@ function FailedUpgradeToast(props: {
     <NoticeToast
       icon={IconAlertTriangle}
       iconClassName="text-red-300"
-      title={`${workspace.displayName} upgrade failed`}
+      href={workspaceSettingsHref(orgSlug, workspace.slug)}
+      title={`${workspace.displayName}: ${upgradeFailedTitle(item)}`}
       description={
         <p className="type-meta break-words">
           {cause}
@@ -271,11 +278,7 @@ function FailedUpgradeToast(props: {
         >
           Ask the agent
         </Button>
-        <ReviewUpgradeButton
-          orgSlug={orgSlug}
-          workspaceSlug={workspace.slug}
-          label={label}
-        />
+        <OpenSettingsButton orgSlug={orgSlug} workspace={workspace} />
         <Button
           variant="quiet"
           size="sm"
@@ -292,8 +295,7 @@ function FailedUpgradeToast(props: {
 /**
  * One hydrate problem of a Workspace: the files that hydrate skipped, as
  * Workspace settings lists them. "Fix using agent" puts a prompt into the
- * Home composer for that Workspace. A skipped file that is not front matter
- * gets "Open settings", so the toast is never a dead end.
+ * Home composer for that Workspace. At least one of the files has a fix.
  */
 function HydrateProblemToast(props: {
   orgSlug: string
@@ -303,19 +305,18 @@ function HydrateProblemToast(props: {
   onDismiss: () => void
 }) {
   const { orgSlug, workspace, skippedFiles, onFixWithAgent, onDismiss } = props
-  const navigate = useNavigate()
   const [first] = skippedFiles
   const count = skippedFiles.length
   const more = count - 1
-  const fixable = skippedFiles.filter(skippedFileFixable)
   // Hydrate lists files of Git first, so the first skip can hide the cause of
   // a legacy overlay file. Name that cause too.
-  const overlay = skippedFiles.find((file) => file.source === "legacy-overlay")
+  const overlay = skippedFiles.find((file) => !skippedFileInGit(file))
   return (
     <NoticeToast
       icon={IconAlertTriangle}
       iconClassName="text-amber-300"
-      title={`${workspace.displayName}: hydrate skipped ${count} ${count === 1 ? "file" : "files"}`}
+      href={workspaceSettingsHref(orgSlug, workspace.slug)}
+      title={`${workspace.displayName}: ctxpipe skipped ${plural(count, "file")}`}
       description={
         <>
           {first ? (
@@ -339,33 +340,19 @@ function HydrateProblemToast(props: {
       }
     >
       <div className="flex flex-wrap gap-2 max-sm:w-full">
-        {fixable.length > 0 ? (
-          <Button
-            variant="primary"
-            size="sm"
-            onPress={() =>
-              onFixWithAgent(workspace.id, skippedFilesFixPrompt(fixable))
-            }
-            aria-label={`Fix using agent: ${workspace.displayName}, skipped files`}
-          >
-            Fix using agent
-          </Button>
-        ) : (
-          <Button
-            variant="primary"
-            size="sm"
-            onPress={() =>
-              void navigate({
-                to: "/$orgSlug/ws/$workspaceSlug",
-                params: { orgSlug, workspaceSlug: workspace.slug },
-                search: { pane: "settings" },
-              })
-            }
-            aria-label={`Open settings: ${workspace.displayName}`}
-          >
-            Open settings
-          </Button>
-        )}
+        <Button
+          variant="primary"
+          size="sm"
+          onPress={() =>
+            onFixWithAgent(
+              workspace.id,
+              skippedFilesFixPrompt(skippedFiles.filter(skippedFileFixable)),
+            )
+          }
+          aria-label={`Fix using agent: ${workspace.displayName}, skipped files`}
+        >
+          Fix using agent
+        </Button>
         <Button
           variant="quiet"
           size="sm"
@@ -447,10 +434,6 @@ export function HomeNoticeToasts(props: {
       toasts={toasts}
     />
   )
-}
-
-function plural(count: number, word: string) {
-  return `${count} ${word}${count === 1 ? "" : "s"}`
 }
 
 /**

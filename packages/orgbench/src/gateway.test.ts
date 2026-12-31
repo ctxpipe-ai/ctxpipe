@@ -71,7 +71,7 @@ async function withGateway(
       GATEWAY_UPSTREAM: `http://127.0.0.1:${upstreamPort}/api`,
       GATEWAY_KEY: "model-key",
       GATEWAY_AUTH_HEADER: "Authorization",
-      GATEWAY_MODEL: "anthropic/claude-sonnet-5-5",
+      GATEWAY_MODEL: "anthropic/claude-sonnet-5-6",
       GATEWAY_PRICES: JSON.stringify(SONNET),
       GATEWAY_BUDGET_USD: "1",
       ...env,
@@ -80,7 +80,7 @@ async function withGateway(
   })
   const send = async (bytes: number) => {
     const message = {
-      model: "claude-sonnet-5-5",
+      model: "claude-sonnet-5-6",
       max_tokens: 1000,
       messages: [{ role: "user", content: "x".repeat(bytes) }],
     }
@@ -148,7 +148,7 @@ describe("the model gateway of an OrgBench run", () => {
     expect(spend.seen[0]).toEqual({
       key: undefined,
       authorization: "Bearer model-key",
-      model: "anthropic/claude-sonnet-5-5",
+      model: "anthropic/claude-sonnet-5-6",
       provider: { order: ["anthropic"], allow_fallbacks: false },
     })
   })
@@ -182,14 +182,14 @@ describe("the model gateway of an OrgBench run", () => {
       },
       {
         GATEWAY_AUTH_HEADER: "x-api-key",
-        GATEWAY_MODEL: "claude-sonnet-5-5",
+        GATEWAY_MODEL: "claude-sonnet-5-6",
       },
     )
     expect(spend.seen).toEqual([
       {
         key: "model-key",
         authorization: undefined,
-        model: "claude-sonnet-5-5",
+        model: "claude-sonnet-5-6",
       },
     ])
   })

@@ -4,9 +4,12 @@ description: How hosted ctxpipe processes your data, what you control, its sub-p
 ---
 
 This page is about **hosted ctxpipe**. On a self-hosted deployment, you choose
-the [model providers](/docs/self-hosting/models#recommended-setups) and the retention. The model calls go from your deployment to the
+the [model providers](/docs/self-hosting/models#choose-the-providers) and the retention. The model calls go from your deployment to the
 provider that you configure. The ctxpipe team never sees your prompts or your
 model traffic.
+
+For who can read your data, where code runs, and how we recover data, see
+[Hosted security](/docs/resources/security).
 
 ## What ctxpipe reads
 
@@ -34,7 +37,8 @@ ctxpipe reads nothing that you did not connect.
   process of your organization is complete.
   [Get in touch](/docs/getting-started/get-in-touch) for the details.
 - The data of your organization is separate from the data of other
-  organizations.
+  organizations. See
+  [How we separate organizations](/docs/resources/security#how-we-separate-organizations).
 - If you stop using ctxpipe, your Workspace repositories stay with you, with
   their full history.
 
@@ -42,11 +46,15 @@ ctxpipe reads nothing that you did not connect.
 
 | Provider | Purpose |
 | --- | --- |
-| Amazon Web Services (AWS), us-west-2 | Compute and hosting, the Postgres database, storage, logs, and traces. Traces, which may hold prompt text, are kept 30 days. Isolated sandboxes (microVMs) for Workspace chat and for ingestion. A sandbox holds a copy of the Workspace repository, or of the linked repository that it ingests. |
+| Amazon Web Services (AWS), us-west-2 | Compute and hosting, the Postgres database, storage, the emails that the app sends (Amazon SES), our customer contact records, logs, and traces. Traces may hold prompt text. Isolated sandboxes (microVMs) for Workspace chat and for ingestion. A sandbox holds a copy of the Workspace repository, or of the linked repository that it ingests. |
 | Cloudflare | The edge network: DNS, TLS, the proxy that each request to ctxpipe passes through, the tunnels to AWS, and Access for our internal tools |
 | OpenRouter | Model routing, only to zero data retention endpoints |
+| Microsoft Azure | Model host, through OpenRouter: Workspace chat, ingestion, images, and embeddings |
+| TypeSafe | Model host, through OpenRouter: the ranking and comparison of search results |
 | Anthropic | AI assistants used by the ctxpipe team for engineering operations; may process production logs and traces, outside OpenRouter, so zero data retention does not apply |
 | OpenAI | AI assistants used by the ctxpipe team for engineering operations; may process production logs and traces, outside OpenRouter, so zero data retention does not apply |
+| Resend | Delivery of early-access invites, and of the requests for access from our website |
+| Google Workspace | Our company email, for example the messages that you send to us |
 
 ## How ctxpipe uses models
 
@@ -69,12 +77,12 @@ and tools select the context.
 Before each model call, ctxpipe finds the secrets in the text with the
 open-source scanner Kingfisher, and replaces each one with a placeholder,
 for example `[REDACTED:betterleaks.github-pat]`. When the scan cannot run,
-the call fails. The scan does not read images.
+the call fails. The scan does not read images. When ctxpipe indexes an image in
+the Workspace repository, a model gets the full image and describes it.
 
 On hosted ctxpipe, each model call goes through OpenRouter to
 [zero data retention (ZDR)](https://openrouter.ai/docs/guides/features/zdr)
-endpoints only. Our OpenRouter account enforces this, so the model providers do
-not store your prompts or train on them. See the
+endpoints only. Our OpenRouter account enforces this policy. See the
 [OpenRouter privacy policy](https://openrouter.ai/privacy).
 
 ## Retention
@@ -82,20 +90,31 @@ not store your prompts or train on them. See the
 We do not publish fixed retention periods for indexed data yet. One exception:
 ctxpipe deletes the sandbox files of a Workspace chat conversation when its
 sandbox stops, 5 minutes after the last use of the conversation. The branch of
-the conversation in your repository stays. For deletion times, export, or a DPA,
+the conversation in your repository stays.
+
+We keep application logs and traces for 30 days, and
+[database backups](/docs/resources/security#monitoring-and-recovery) for up to
+35 days. For deletion times, export, or a DPA,
 [get in touch](/docs/getting-started/get-in-touch).
+
+We keep an [audit log](/docs/resources/security#who-can-read-your-data) for
+400 days, also after a user or an organization is deleted. It records each
+sign-in, and each change that a user makes to members, roles, invitations, and
+API keys. It also records when a user creates or deletes an organization. A record holds the time, ids,
+and fixed values only: no name, email, IP address, key, or token.
 
 ## What we do not do
 
 - We do not train models on your content.
 - We do not share data across organizations, and we do not sell it. The
-  sub-processors above only operate the product.
+  sub-processors above only help us operate the product and communicate with
+  you.
 - We do not ingest sources that you did not connect.
 
 ## Certifications
 
-SOC 2 and ISO 27001 for ctxpipe are on the roadmap. Our infrastructure
-sub-processors publish their own compliance and security documents.
+For the status of SOC 2 and ISO 27001, see
+[Hosted security](/docs/resources/security#compliance-and-data-requests).
 
 For questions about your data, sub-processors, or contracts,
 [get in touch](/docs/getting-started/get-in-touch).

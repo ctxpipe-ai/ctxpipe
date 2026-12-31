@@ -15,6 +15,7 @@ import {
 import type { RunVault } from "./agent-vault.js"
 import {
   callbackDnsName,
+  isHostedProvider,
   parseSandboxCallbackHost,
 } from "./sandbox-callback-host.js"
 import { bearerUrlRule } from "./sandbox-credential-rules.js"
@@ -29,8 +30,8 @@ import { WORKSPACE_CHAT_CREDENTIAL_PLACEHOLDER } from "./workspace-chat-opencode
  * host routes sandbox traffic back to it, and the tool bridge lives in the
  * replica running the turn, so a shared service name could reach another
  * replica. A backend on several networks (Compose) gets the sandbox one.
- * AgentCore sandboxes reach the backend only through Agent Vault, so there
- * it is the address this process reaches Agent Vault from.
+ * Nitro sandboxes reach the backend only through Agent Vault,
+ * so there it is the address this process reaches Agent Vault from.
  */
 export async function sandboxCallbackHost(
   env: NodeJS.ProcessEnv = process.env,
@@ -40,7 +41,7 @@ export async function sandboxCallbackHost(
   if (!raw) {
     const routeTarget =
       remoteDockerHost(env) ??
-      (env.SANDBOX_PROVIDER?.trim() === "agentcore" &&
+      (isHostedProvider(env.SANDBOX_PROVIDER?.trim()) &&
       env.AGENT_VAULT_ADDR?.trim()
         ? new URL(env.AGENT_VAULT_ADDR.trim()).hostname
         : undefined)
@@ -86,8 +87,8 @@ const systemNetwork: CallbackNetwork = {
  * The local address this process reaches the Docker daemon's host from.
  * Undefined when that is a loopback address: the daemon runs on this machine,
  * and its sandboxes use the provider's local defaults (`host.docker.internal`).
- * A daemon name that does not resolve or route yet (an AWS sandbox host being
- * replaced) fails the turn until it does.
+ * A daemon name that does not resolve or route yet (a Docker host that is
+ * being replaced) fails the turn until it does.
  */
 async function localAddressTowards(
   host: string,
@@ -137,7 +138,9 @@ export function workspaceChatToolBridgeProvisioner(
   }
 }
 
-async function localCallbackBindAddress(callbackHost: string): Promise<string> {
+export async function localCallbackBindAddress(
+  callbackHost: string,
+): Promise<string> {
   const hostname =
     callbackHost.startsWith("[") && callbackHost.endsWith("]")
       ? callbackHost.slice(1, -1)
@@ -180,7 +183,7 @@ function withBridgeTokenInVault(
 /** Provide explicit remote routing, while retaining TanStack's local default. */
 export function workspaceChatCallbackMiddleware(
   callbackHost?: string,
-  /** Docker and AgentCore: the run's vault, which holds the bridge token. */
+  /** Docker and nitro: the vault of the run, which holds the bridge token. */
   vault?: Pick<RunVault, "addRules">,
 ) {
   const provisioner = withBridgeTokenInVault(
@@ -193,7 +196,14 @@ export function workspaceChatCallbackMiddleware(
     name: "workspace-chat-callback",
     provides: [ToolBridgeProvisionerCapability],
     setup(ctx) {
-      provideToolBridgeProvisioner(ctx, provisioner)
+      // The chat engine does not give the context of the run to its adapter,
+      // so the adapter gives the bridge none. `ctx` belongs to this run only:
+      // the tools of a run read the scope of that run, and a run with no
+      // context gives them none.
+      provideToolBridgeProvisioner(ctx, {
+        provision: (tools, options) =>
+          provisioner.provision(tools, { ...options, context: ctx.context }),
+      })
     },
   })
 }

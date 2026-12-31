@@ -81,6 +81,7 @@ function startUpstream(handler: UpstreamHandler): Promise<{
 }
 
 function appWithRoutes(input: {
+  provider?: "openai-like" | "openrouter"
   upstreamUrl?: string
   apiKey?: string
   fastModel?: string
@@ -91,7 +92,7 @@ function appWithRoutes(input: {
     AUTH_BASE_URL: "https://backend.example.com",
     AUTH_SECRET,
     PORT: "3000",
-    MODEL_PROVIDER: "openai-like",
+    MODEL_PROVIDER: input.provider ?? "openai-like",
     MODEL_PROVIDER_URL: input.upstreamUrl,
     MODEL_PROVIDER_API_KEY: input.apiKey,
     MODEL_FAST_NAME: input.fastModel ?? "test/model-fast",
@@ -291,7 +292,7 @@ describe("workspace-chat openai completions", () => {
     expect(calls).toBe(0)
   })
 
-  it("forwards to OpenRouter with the provider block when MODEL_PROVIDER_URL is unset", async () => {
+  it("forwards to OpenRouter with the provider block for openrouter with no MODEL_PROVIDER_URL", async () => {
     vi.stubEnv("MODEL_PROVIDER_ALLOWLIST", "openai,azure")
     const fetchMock = vi.fn(
       async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -316,7 +317,11 @@ describe("workspace-chat openai completions", () => {
     )
     vi.stubGlobal("fetch", fetchMock)
     try {
-      const app = appWithRoutes({ apiKey: "sk-or-v1-test" })
+      // Only openrouter has a default URL (CTX-2079).
+      const app = appWithRoutes({
+        provider: "openrouter",
+        apiKey: "sk-or-v1-test",
+      })
       const res = await app.request(
         "/acme/api/v1/workspace-chat/openai/v1/chat/completions",
         {

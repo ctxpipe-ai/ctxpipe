@@ -9,7 +9,8 @@ import type { ReactNode } from "react"
 import { isSelfHostingPath } from "@/lib/docs-mode"
 
 import { DocsCustomNav, ProductLinks } from "./docs-custom-nav"
-import { DocsNavigationKeys } from "./docs-navigation"
+import { DocsFolder } from "./docs-folder"
+import { DocsNavigationEffects } from "./docs-navigation"
 import { DocsSidebarModeLinks } from "./docs-sidebar-mode-links"
 
 type DocsModeLayoutProps = {
@@ -45,12 +46,13 @@ export function DocsModeLayout({
       }}
       sidebar={{
         tabs: false,
+        components: { Folder: DocsFolder },
         /* collapse lives in the top nav (SidebarCollapseTrigger); skip rendering
            the in-sidebar duplicate trigger and the CollapsibleControl float */
         collapsible: false,
         footer: (
           <div className="flex flex-col gap-1">
-            <ProductLinks mobile />
+            <ProductLinks />
             <Link
               href="/llms.txt"
               prefetch={false}
@@ -76,7 +78,7 @@ export function DocsModeLayout({
       ]}
       themeSwitch={{ enabled: false }}
     >
-      <DocsNavigationKeys />
+      <DocsNavigationEffects />
       {children}
     </DocsLayout>
   )

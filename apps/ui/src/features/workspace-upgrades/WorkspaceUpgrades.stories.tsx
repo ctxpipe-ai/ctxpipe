@@ -28,10 +28,10 @@ import {
 import type { StoryRouteParams } from "../../../.storybook/decorators/with-story-route"
 import preview from "../../../.storybook/preview"
 import type { WorkspaceUpgradeItem } from "./queries"
-import { WorkspaceUpgrades } from "./WorkspaceUpgrades"
+import { OpenUpgradesRow } from "./upgradesRowStory"
 
 /**
- * The card has no upgrade row, and its header says "Up to date" (CTX-980).
+ * The open row has no upgrade, and its state says "Up to date" (CTX-980).
  * Neither list shows.
  */
 async function expectUpToDate(canvas: ReturnType<typeof within>) {
@@ -41,7 +41,7 @@ async function expectUpToDate(canvas: ReturnType<typeof within>) {
 }
 
 /**
- * One list of the card has `count` upgrade rows. A screen reader reads the
+ * One list of the row has `count` upgrades. A screen reader reads the
  * kind of each row before its title. The header says no "Up to date" while a
  * row shows.
  */
@@ -77,7 +77,7 @@ const realDateNow = Date.now
 
 const meta = preview.meta({
   title: "Components/Workspaces/Upgrades",
-  component: WorkspaceUpgrades,
+  component: OpenUpgradesRow,
   decorators: [
     (Story) => (
       <div className="max-w-2xl bg-zinc-950 p-6">
@@ -120,11 +120,14 @@ const meta = preview.meta({
       orgSlug: "acme",
     } satisfies StoryRouteParams,
   },
-  args: { orgSlug: "acme", workspaceSlug: "docs" },
+  args: {
+    orgSlug: "acme",
+    workspaceSlug: "docs",
+  },
 })
 
 /**
- * Upgrades card in the Workspace settings, where an admin starts format
+ * Upgrades row in the Workspace settings, where an admin starts format
  * upgrades and re-ingestions: the upgrade list still loads, so skeleton rows
  * hold its place.
  */
@@ -202,7 +205,9 @@ export const PurposeLine = meta.story({
     const needsYou = await expectGroup(canvas, "Needs you", 1)
     await waitFor(() =>
       expect(
-        needsYou.getByRole("button", { name: "Start: Upgrade to format 3" }),
+        needsYou.getByRole("button", {
+          name: "Start the upgrade: Upgrade to format 3",
+        }),
       ).toBeVisible(),
     )
     expect(canvas.queryByText("Ready to start")).toBeNull()
@@ -223,7 +228,7 @@ export const AdminStartsUpgrade = meta.story({
     expect(canvas.queryByText("Ask an admin")).toBeNull()
     await userEvent.click(
       await canvas.findByRole("button", {
-        name: "Start: Upgrade to format 3",
+        name: "Start the upgrade: Upgrade to format 3",
       }),
     )
     await waitFor(() => expect(startRequests).toHaveLength(1))
@@ -301,7 +306,7 @@ export const Running = meta.story({
 })
 
 /**
- * Upgrades card in the Workspace settings: the admin started the re-ingestion,
+ * Upgrades row in the Workspace settings: the admin started the re-ingestion,
  * but an ingestion run of one of its source repositories can still publish to
  * the Workspace (CTX-895). The item waits for that run and says how long it
  * has waited (CTX-908).
@@ -400,7 +405,7 @@ export const ReingestWorkingWithSpend = meta.story({
 })
 
 /**
- * Upgrades card in the Workspace settings, for an admin: a re-ingestion that
+ * Upgrades row in the Workspace settings, for an admin: a re-ingestion that
  * runs is known to be broken, so the admin presses Cancel and confirms, as a
  * destructive confirm dialog of a job runner asks before it stops a job. The
  * item then shows Canceled with Start again, in Needs you.
@@ -557,7 +562,7 @@ export const PullRequestOpen = meta.story({
 })
 
 /**
- * Upgrades card in the Workspace settings: ctxpipe opened the format upgrade
+ * Upgrades row in the Workspace settings: ctxpipe opened the format upgrade
  * pull request #42, so the item waits for the admin to merge it on GitHub. The
  * item says what happens after the merge and gives a link and Check again.
  */
@@ -879,7 +884,7 @@ export const FailedAfterAutoRetry = meta.story({
 })
 
 /**
- * Upgrades card in the Workspace settings, seen by an admin: the re-ingestion
+ * Upgrades row in the Workspace settings, seen by an admin: the re-ingestion
  * failed because ctxpipe cannot read the source repository acme/ky, so the item
  * gives the cause, Reconnect GitHub and Start again.
  */
@@ -955,7 +960,7 @@ export const FailedTooManySources = meta.story({
 })
 
 /**
- * Upgrades card in the Workspace settings, seen by a member: the re-ingestion
+ * Upgrades row in the Workspace settings, seen by a member: the re-ingestion
  * failed, because the Workspace has 40 source repositories and a run takes 25.
  * Only an admin can start it again, so the member gets "Ask an admin".
  */
@@ -1053,7 +1058,7 @@ export const FailedServerBusy = meta.story({
 })
 
 /**
- * Upgrades card in the Workspace settings: ctxpipe cannot open the format
+ * Upgrades row in the Workspace settings: ctxpipe cannot open the format
  * upgrade pull request because the GitHub App has read access only, so the item
  * is blocked with no Start.
  */
@@ -1089,7 +1094,7 @@ export const Blocked = meta.story({
 })
 
 /**
- * Upgrades card in the Workspace settings: the Workspace repository is not on
+ * Upgrades row in the Workspace settings: the Workspace repository is not on
  * GitHub, so ctxpipe cannot open the format upgrade pull request, and the item
  * says to relink to GitHub. The note names the cause and has no GitHub App
  * text.
@@ -1204,7 +1209,7 @@ export const ReingestBlockedOnWriteAccess = meta.story({
 })
 
 /**
- * Upgrades card in the Workspace settings: the Workspace has format 2, so the
+ * Upgrades row in the Workspace settings: the Workspace has format 2, so the
  * re-ingestion is blocked until the format upgrade to format 3 is merged, with
  * Check again.
  */
@@ -1322,6 +1327,8 @@ export const ReingestSandboxUnavailable = meta.story({
     await waitFor(() =>
       expect(canvas.getByText(/no ingest sandbox/)).toBeVisible(),
     )
+    // Only the operator can help, so the row does not say that it needs you.
+    expect(canvas.getByRole("button", { name: /Blocked$/ })).toBeVisible()
   },
   beforeEach: ({ msw }) => {
     msw.use(blockedReingest("sandbox_unavailable"))
@@ -1528,7 +1535,7 @@ export const StartRefused = meta.story({
     const canvas = within(canvasElement)
     await userEvent.click(
       await canvas.findByRole("button", {
-        name: "Start: Upgrade to format 3",
+        name: "Start the upgrade: Upgrade to format 3",
       }),
     )
     await waitFor(() => expect(startRequests).toHaveLength(1))
@@ -1538,7 +1545,9 @@ export const StartRefused = meta.story({
     // The card keeps its Start button: nothing was queued.
     await waitFor(() =>
       expect(
-        canvas.getByRole("button", { name: "Start: Upgrade to format 3" }),
+        canvas.getByRole("button", {
+          name: "Start the upgrade: Upgrade to format 3",
+        }),
       ).toBeEnabled(),
     )
   },
@@ -1645,10 +1654,9 @@ export const CheckingEndsAfterAMinute = meta.story({
 })
 
 /**
- * Upgrades section of a Workspace: the format file is not valid, so the card
- * needs a person and names the fix, also with no upgrade item. The amber edge
- * of the card marks that it needs a person, and the automatic upgrades line
- * offers no button.
+ * Upgrades row of a Workspace whose format file is not valid. The row says
+ * "Format not supported" and names the fix, also with no upgrade item. The
+ * automatic upgrades line offers no button.
  */
 export const InvalidFormatFile = meta.story({
   beforeEach: ({ msw }) => {
@@ -1665,13 +1673,10 @@ export const InvalidFormatFile = meta.story({
         canvas.getByText(/The format file in the repository is not valid\./),
       ).toBeVisible(),
     )
-    // No row shows, and the header does not say "Up to date". The amber edge
-    // of the card says that it needs a person.
+    // No item shows, and the state of the row names the problem.
     expect(canvas.queryByText("Up to date")).toBeNull()
     expect(canvas.queryByRole("list", { name: "Needs you" })).toBeNull()
-    expect(canvas.getByRole("region", { name: "Upgrades" })).toHaveClass(
-      "border-l-amber-400/70",
-    )
+    expect(canvas.getByText("Format not supported")).toBeVisible()
     // ctxpipe cannot read the setting from a file that is not valid: the
     // line names the cause and the fix, and offers no button.
     await waitFor(() =>
@@ -1848,10 +1853,10 @@ export const MemberSeesAutomaticUpgrades = meta.story({
  * date state (DESIGN.md Loading, Match).
  */
 export const SkeletonMatchesLoaded = meta.story({
-  render: () => (
+  render: (args) => (
     <SkeletonMatchFrame
-      skeleton={<WorkspaceUpgrades orgSlug="acme" workspaceSlug="loading" />}
-      loaded={<WorkspaceUpgrades orgSlug="acme" workspaceSlug="docs" />}
+      skeleton={<OpenUpgradesRow {...args} workspaceSlug="loading" />}
+      loaded={<OpenUpgradesRow {...args} />}
     />
   ),
   play: async ({ canvasElement }) => {
@@ -1929,7 +1934,7 @@ export const SkeletonWaitsForSetting = meta.story({
   },
 })
 
-/** The Upgrades card of a Workspace that ingests sources (CTX-980). */
+/** The Upgrades row of a Workspace that ingests sources (CTX-980). */
 function withIngestion(
   upgrades: ReturnType<typeof workspaceUpgradesHandler>,
   items: IngestionItem[],
@@ -1939,8 +1944,8 @@ function withIngestion(
 
 /**
  * Upgrades section of a Workspace while source ingestion runs: no upgrade is
- * open, so the card says Up to date. Sources show their own runs in the Sources
- * card, so the Upgrades card shows no run.
+ * open, so the row says Up to date. Sources show their own runs in the Sources
+ * row, so the Upgrades row shows no run.
  */
 export const IngestionWorking = meta.story({
   beforeEach: ({ msw }) => {

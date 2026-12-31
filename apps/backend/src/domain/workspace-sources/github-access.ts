@@ -14,6 +14,20 @@ function githubUrl(repositoryName: string): string {
   return normalizeWorkspaceRepositoryUrl(`https://github.com/${repositoryName}`)
 }
 
+const MISSING_START = "ctxpipe has no access to these repositories: "
+const MISSING_END =
+  ". Add them to the GitHub App installation of this connection."
+
+/**
+ * The repositories that the stored detail of the access check names, or null
+ * when another check wrote the detail.
+ */
+export function missingRepositories(detail: string | null): string[] | null {
+  return detail?.startsWith(MISSING_START) && detail.endsWith(MISSING_END)
+    ? detail.slice(MISSING_START.length, -MISSING_END.length).split(", ")
+    : null
+}
+
 /**
  * The access check of a GitHub source (ADR-050). GitHub mirrors no files:
  * hydrate links the repositories of each GitHub source, and the tip check
@@ -23,16 +37,23 @@ function githubUrl(repositoryName: string): string {
  * connection when GitHub confirms read access, so the tip check and the index
  * read with that connection's token. GitHub clears the binding when the
  * connection cannot read the repository. The check names those repositories;
- * the row becomes `out_of_access`. Call it inside the org context
+ * the row becomes `out_of_access`. It gives the repositories that the
+ * connection reads: the caller starts their first ingestion
+ * (`startFirstOrgIngestion`) after the row has its status, because a source
+ * over the limit of the plan gets none. Call it inside the org context
  * (`withOrgIdContext`), as hydrate does.
  */
 export async function checkGithubSourceAccess(input: {
   orgId: string
   connectionId: string
   scope: Record<string, unknown>
-}): Promise<string | null> {
+}): Promise<{
+  issue: string | null
+  readable: Array<{ id: string; ingested: boolean }>
+}> {
   const repositories = githubSourceScopeRepositories(input.scope)
   const missing: string[] = []
+  const readable: Array<{ id: string; ingested: boolean }> = []
   for (const { name } of repositories) {
     const repository = await ensureOrgRepositoryForGitUrl({
       orgId: input.orgId,
@@ -41,22 +62,21 @@ export async function checkGithubSourceAccess(input: {
     })
     if (repository?.coverage === "foreign") missing.push(name)
     if (repository?.coverage === "covers")
-      await startFirstOrgIngestion({
-        orgId: input.orgId,
-        repository,
-        step: "workspace_sources.github.enqueue_first_ingestion",
-      })
+      readable.push({ id: repository.id, ingested: repository.ingested })
   }
-  return missing.length
-    ? `ctxpipe has no access to these repositories: ${missing.join(", ")}. Add them to the GitHub App installation of this connection.`
-    : null
+  return {
+    issue: missing.length
+      ? `${MISSING_START}${missing.join(", ")}${MISSING_END}`
+      : null,
+    readable,
+  }
 }
 
 /**
- * How long the tip check waits before it checks an `out_of_access` source
- * again. Nothing else checks again when an admin adds a repository to the
- * installation (the deployment App sends no per-connection webhook), so
- * without it a source stays `out_of_access` until its next commit.
+ * How long the hourly tip check waits before it checks an `out_of_access`
+ * source again. A check that a person or a GitHub event requested does not
+ * wait. GitHub can lose an event, so without the hourly check a source could
+ * stay `out_of_access` until its next commit.
  */
 const RECHECK_AFTER_MS = 6 * 60 * 60 * 1000
 
@@ -64,12 +84,15 @@ const RECHECK_AFTER_MS = 6 * 60 * 60 * 1000
  * The linked repositories (`<workspaceId> <url>`) that the tip check skips:
  * each repository of an `out_of_access` GitHub source that no connection can
  * read (its org repository row has no binding). A row last checked more than
- * six hours ago is checked again first. Call it inside the org context.
+ * six hours ago is checked again first, and a requested check reads each row
+ * again. Call it inside the org context.
  */
 export async function githubRepositoriesWithoutAccess(input: {
   orgId: string
   env: Env
   now: Date
+  /** A person or a GitHub event requested the check. */
+  requested: boolean
 }): Promise<Set<string>> {
   const rows = await withOrgDbContext(input.orgId, (db) =>
     db
@@ -89,20 +112,27 @@ export async function githubRepositoriesWithoutAccess(input: {
     let detail = row.statusDetail
     if (
       row.connectionId &&
-      input.now.getTime() - row.updatedAt.getTime() >= RECHECK_AFTER_MS
+      (input.requested ||
+        input.now.getTime() - row.updatedAt.getTime() >= RECHECK_AFTER_MS)
     ) {
-      detail = await checkGithubSourceAccess({
+      const { issue, readable } = await checkGithubSourceAccess({
         orgId: input.orgId,
         connectionId: row.connectionId,
         scope: row.scope,
       })
+      detail = issue
       await recordSourceAccessCheck({
         orgId: input.orgId,
         id: row.id,
         revision: row.revision,
-        status: detail ? "out_of_access" : "ok",
-        statusDetail: detail,
+        issue,
       })
+      for (const repository of readable)
+        await startFirstOrgIngestion({
+          orgId: input.orgId,
+          repository,
+          step: "workspace_sources.github.enqueue_first_ingestion",
+        })
     }
     if (detail)
       still.push({

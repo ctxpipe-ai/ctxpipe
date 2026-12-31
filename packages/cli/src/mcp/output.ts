@@ -44,6 +44,12 @@ function skipped(value: unknown) {
   )
 }
 
+function linked(value: unknown) {
+  return rows(value).map((link) =>
+    line(" ", link.relation, link.ref, link.state, link.reason),
+  )
+}
+
 function source(item: JsonObject) {
   const range =
     typeof item.startLine === "number"
@@ -51,8 +57,8 @@ function source(item: JsonObject) {
       : ""
   return [
     line(`${text(item.ref)}${range}`, item.title, revision(item.served)),
-    text(item.content ?? item.snippet),
-    ...rows(item.linked).map((link) => line(" ", link.relation, link.ref)),
+    text(item.content),
+    ...linked(item.linked),
     isObject(item.error) ? line(item.error.code, item.error.message) : "",
     typeof item.nextStartLine === "number"
       ? `Continue with --start-line ${item.nextStartLine}`
@@ -96,7 +102,14 @@ const render = {
     ]
   },
   search_knowledge({ hits }: JsonObject) {
-    return rows(hits).flatMap(source)
+    return rows(hits).flatMap((hit) => [
+      line(
+        `${text(hit.ref)}${hit.lines ? `:${text(hit.lines)}` : ""}`,
+        hit.title,
+      ),
+      text(hit.text),
+      ...linked(hit.linked),
+    ])
   },
   read_file({ files }: JsonObject) {
     return rows(files).flatMap(source)

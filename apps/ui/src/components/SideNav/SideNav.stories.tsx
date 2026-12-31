@@ -192,15 +192,16 @@ export const PlainLinkMovesCurrentNav = meta.story({
 
 /**
  * Main navigation of an org: the nav is collapsed to the icon rail after a
- * check of the Docs link.
+ * check of the Join Discord link, and the Star on GitHub and Docs links below
+ * it.
  */
-export const DocsLinkOpensProductDocs = meta.story({
+export const HelpLinksOpenDiscordRepositoryAndDocs = meta.story({
   beforeEach: SingleWorkspace.input.beforeEach,
   parameters: {
     ...SingleWorkspace.input.parameters,
     visual: { skip: "Behavior test: it ends in the same state as Collapsed." },
     intent:
-      "Catches a Docs link that is missing from the Help list of the main navigation. Also catches a Docs link that does not open the product docs in a new tab, or that has no name in the collapsed rail. Not for the other footer items.",
+      "Catches a Help list of the main navigation that does not start with Join Discord, Star on GitHub and then Docs. Also catches one of these links that does not open the Discord invite of the website, the public repository or the product docs in a new tab, or that has no name in the collapsed rail. Not for the other footer items.",
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
@@ -208,13 +209,29 @@ export const DocsLinkOpensProductDocs = meta.story({
       name: "Main navigation",
     })
     const help = await within(nav).findByRole("list", { name: "Help" })
-    const docs = within(help).getByRole("link", { name: "Docs" })
+    const [discord, star, docs] = within(help).getAllByRole("link")
+    await expect(discord).toHaveAccessibleName("Join Discord")
+    await expect(discord).toHaveAttribute("href", "https://ctxpipe.ai/discord")
+    await expect(discord).toHaveAttribute("target", "_blank")
+    await expect(star).toHaveAccessibleName("Star on GitHub")
+    await expect(star).toHaveAttribute(
+      "href",
+      "https://github.com/ctxpipe-ai/ctxpipe",
+    )
+    await expect(star).toHaveAttribute("target", "_blank")
+    await expect(docs).toHaveAccessibleName("Docs")
     await expect(docs).toHaveAttribute("href", "https://docs.ctxpipe.ai")
     await expect(docs).toHaveAttribute("target", "_blank")
     await userEvent.click(
       canvas.getByRole("button", { name: /collapse navigation/i }),
     )
     await within(nav).findByRole("button", { name: /expand navigation/i })
+    await expect(
+      within(nav).getByRole("link", { name: "Join Discord" }),
+    ).toHaveAttribute("href", "https://ctxpipe.ai/discord")
+    await expect(
+      within(nav).getByRole("link", { name: "Star on GitHub" }),
+    ).toHaveAttribute("href", "https://github.com/ctxpipe-ai/ctxpipe")
     await expect(
       within(nav).getByRole("link", { name: "Docs" }),
     ).toHaveAttribute("href", "https://docs.ctxpipe.ai")

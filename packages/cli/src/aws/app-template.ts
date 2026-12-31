@@ -37,6 +37,10 @@ const subnets = (kind, list) => ({
   ),
 })
 
+// The secret of the decision-model key, for the provider (the same name as
+// decisionKeySecretName() of the ctxpipe CLI).
+const decisionKeySecret = \`ctxpipe/\${config.stackName}/decision-model-api-key/\${config.decisionModel.provider}\`
+
 new CtxPipe(stack, "CtxPipe", {
   size: config.size,
   customDomain: {
@@ -72,6 +76,7 @@ new CtxPipe(stack, "CtxPipe", {
       }),
       publicSubnets: subnets("Public", network.publicSubnets),
       privateSubnets: subnets("Private", network.privateSubnets),
+      agentSubnetCidr: network.agentSubnetCidr,
     },
   }),
   ...(config.allowedCidrs && {
@@ -79,15 +84,13 @@ new CtxPipe(stack, "CtxPipe", {
   }),
   // The default Bedrock models are models that a new AWS account can call.
   modelProvider: { kind: "bedrock" },
-  // The decision model of the knowledge plane (Jev on OpenRouter). The key is
-  // in Secrets Manager; \`ctxpipe aws deploy\` makes the secret from
-  // OPENROUTER_API_KEY when it is not there.
+  // The decision model of the knowledge plane, as chosen at init. The key is
+  // in decisionKeySecret, which the person fills (ctxpipe aws doctor).
   decisionModel: {
-    provider: "openrouter",
-    // The same name as decisionKeySecretName() of the ctxpipe CLI.
-    apiKey: cdk.SecretValue.secretsManager(
-      \`ctxpipe/\${config.stackName}/decision-model-api-key\`,
-    ),
+    provider: config.decisionModel.provider,
+    model: config.decisionModel.model,
+    baseUrl: config.decisionModel.baseUrl,
+    apiKey: cdk.SecretValue.secretsManager(decisionKeySecret),
   },
 })
 `

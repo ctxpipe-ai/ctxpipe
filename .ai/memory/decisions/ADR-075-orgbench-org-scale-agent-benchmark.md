@@ -1,6 +1,14 @@
 # ADR-075: OrgBench measures context engines with real agent harnesses on public org twins
 
-**Status:** Accepted (the CTO, 2026-11-25; revised 2026-11-28, 2026-11-29, 2026-12-01, 2026-12-02 and 2026-12-12) | **Date:** 2026-11-25 | **Tags:** evals, benchmark, mcp, knowledge, harbor, competitors | **Ticket:** [CTX-1659](https://linear.app/ctxpipe/issue/CTX-1659) | **Plan:** [OrgBench plan](https://linear.app/ctxpipe/document/orgbench-plan-964f4e6e4395)
+**Status:** Accepted (the CTO, 2026-11-25; revised 2026-11-28, 2026-11-29, 2026-12-01, 2026-12-02, 2026-12-12 and 2026-12-22) | **Date:** 2026-11-25 | **Tags:** evals, benchmark, mcp, knowledge, harbor, competitors | **Ticket:** [CTX-1659](https://linear.app/ctxpipe/issue/CTX-1659) | **Plan:** [OrgBench plan](https://linear.app/ctxpipe/document/orgbench-plan-964f4e6e4395)
+
+## Revision (2026-12-22): OrgBench uses Claude 5.6
+
+The CTO decided on 2026-12-22 that OrgBench uses Sonnet 5.6 and Opus 5.6 in place of the 5.5 models: "do not over engineer it or overcomplicate. Just use 5.6". This holds for the agents, for the Claude judge of the panel and for the steps that make a task set.
+
+- **An accepted risk (decision 6).** The training data of the 5.6 models goes to October 2026, which is after the T of the Zulip and Flink twins. A 5.6 model can know an answer with no source, so an arm with no context tool can score higher.
+- **Old and new scores.** OrgBench measures with the current model. The CTO: "we can still compare them. We just have to understand that that change has happened." So the report names the exact model, and a comparison across the change says that the model and the Claude judge changed. In one run, each arm still has the same model (decision 3). The published results stay as they are, on Sonnet 5.5.
+- **The judge (decision 8).** The panel gets Sonnet 5.6 with no new calibration against the human labels. This is an exception to decision 8 for this change.
 
 ## Revision (2026-12-12): OrgBench is a public package of this repository, with its data and its receipts
 

@@ -51,7 +51,7 @@ async function run(...args: string[]) {
 it("searches one Workspace and prints the whole structured page, with no protocol envelope", async () => {
   const page = {
     served: { workspace: "store", branch: "main", sha: "abc" },
-    hits: [{ ref: "a.md", snippet: "old" }],
+    hits: [{ ref: "a.md", lines: "1-2", text: "old" }],
     partial: true,
     partialReason: "timeout",
     cursor: "page2",
@@ -176,14 +176,22 @@ it("opens the lines of a source, strips terminal escapes, and shows where to con
   expect(stdout).not.toContain("\x1b")
 })
 
-it("shows a search preview, linked evidence, warnings and cursor", async () => {
+it("shows the passages of a hit, its lines, linked evidence, warnings and cursor", async () => {
   reply({
     structuredContent: {
       hits: [
         {
           ref: "a.md",
-          snippet: "Retry once",
-          linked: [{ relation: "closed by", ref: "pr.md" }],
+          lines: "3-9, 14-20",
+          text: "Retry once\n\n[…]\n\nThe provider limits calls",
+          linked: [
+            {
+              relation: "closed by",
+              ref: "pr.md",
+              state: "merged",
+              reason: "Closes the retry incident",
+            },
+          ],
         },
       ],
       partial: true,
@@ -193,10 +201,9 @@ it("shows a search preview, linked evidence, warnings and cursor", async () => {
   })
   const { stdout } = await run("search", "retry")
   for (const part of [
-    "a.md",
-    "Retry once",
-    "closed by",
-    "pr.md",
+    "a.md:3-9, 14-20",
+    "Retry once\n\n[…]\n\nThe provider limits calls",
+    "closed by  pr.md  merged  Closes the retry incident",
     "timeout",
     "--cursor more",
   ])

@@ -9,6 +9,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/pg-core"
 
+import type { ConnectionType } from "../../domain/workspace-sources/sources-file.js"
 import { organizations } from "./auth.js"
 import { orgIsolationPolicy } from "./org-rls.js"
 
@@ -22,15 +23,7 @@ export const CONNECTION_TYPE_PAGERDUTY = "pagerduty" as const
 export const CONNECTION_TYPE_BUILDKITE = "buildkite" as const
 export const CONNECTION_TYPE_PLAIN = "plain" as const
 
-export type ConnectionType =
-  | typeof CONNECTION_TYPE_GITHUB
-  | typeof CONNECTION_TYPE_FORGE
-  | typeof CONNECTION_TYPE_SLACK
-  | typeof CONNECTION_TYPE_LINEAR
-  | typeof CONNECTION_TYPE_NOTION
-  | typeof CONNECTION_TYPE_PAGERDUTY
-  | typeof CONNECTION_TYPE_BUILDKITE
-  | typeof CONNECTION_TYPE_PLAIN
+export type { ConnectionType }
 
 export const connections = pgTable.withRLS(
   "connections",

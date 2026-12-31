@@ -134,9 +134,9 @@ describe("Slack connector routes", () => {
     })
     verifyInstallationMock.mockResolvedValue({
       appId: "A_CTXPIPE",
-      storedTeamId: "T_TRU",
+      storedTeamId: "T_ACME",
       storedBotUserId: "U_BOT",
-      reportedTeamId: "T_TRU",
+      reportedTeamId: "T_ACME",
       reportedBotUserId: "U_BOT",
       botId: "B_BOT",
       grantedScopes: ["app_mentions:read", "chat:write"],
@@ -200,8 +200,8 @@ describe("Slack connector routes", () => {
     const result = await response.json()
     expect(result).toMatchObject({
       appId: "A_CTXPIPE",
-      storedTeamId: "T_TRU",
-      reportedTeamId: "T_TRU",
+      storedTeamId: "T_ACME",
+      reportedTeamId: "T_ACME",
       grantedScopes: ["app_mentions:read", "chat:write"],
       missingScopes: ["channels:history"],
       identityMatches: true,

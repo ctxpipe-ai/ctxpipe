@@ -14,10 +14,29 @@ test("the production docs expose search results and readable agent guides", asyn
   t.after(() => server.close())
   await once(server, "listening")
   const origin = `http://127.0.0.1:${server.address().port}`
+  // An entry shows its plain text and its kinds, each in its own style.
+  const release = await (await fetch(`${origin}/changelog/2026-12-24`)).text()
+  assert.match(release, /<div class="prose changelog-text"><p>/)
+  assert.match(release, /<section class="changelog-section">/)
+  // A visitor can see pages outside the current group before any click.
+  for (const [entry, link] of [
+    ["/docs/getting-started", "/docs/local-memory/capture"],
+    ["/docs/self-hosting", "/docs/self-hosting/deployment/aws"],
+  ]) {
+    const html = await (await fetch(`${origin}${entry}`)).text()
+    const sidebar = html.match(
+      /<aside\b[^>]*id="nd-sidebar"[^>]*>.*?<\/aside>/s,
+    )?.[0]
+    assert.ok(
+      sidebar?.includes(`href="${link}"`),
+      `Missing ${link} in the sidebar on ${entry}`,
+    )
+  }
   for (const [term, path] of [
+    ["CVE", "/docs/resources/security"],
     ["digest", "/docs/local-memory/capture"],
     ["AWS", "/docs/self-hosting/deployment/aws"],
-    ["sandboxHost", "/docs/self-hosting/deployment/aws-reference"],
+    ["agentPoolSize", "/docs/self-hosting/deployment/aws-reference"],
   ]) {
     const response = await fetch(`${origin}/api/search?query=${term}`)
     assert.equal(response.status, 200)
@@ -27,13 +46,59 @@ test("the production docs expose search results and readable agent guides", asyn
       term,
     )
   }
+  const security = await (
+    await fetch(`${origin}/docs/resources/security.mdx`)
+  ).text()
+  assert.match(security, /Sandboxes have no internet route/)
+  assert.doesNotMatch(security, /<\/?HostedDiagram\b/)
   const index = await (await fetch(`${origin}/llms.txt`)).text()
   const sitemap = await (await fetch(`${origin}/sitemap.xml`)).text()
-  const addresses = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)]
-    .map((match) => match[1])
-    .filter((url) => new URL(url).pathname.startsWith("/docs/"))
+  const pages = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map(
+    (match) => new URL(match[1]),
+  )
+  const addresses = pages.filter((url) => url.pathname.startsWith("/docs/"))
   assert.ok(addresses.length > 0)
-  for (const url of addresses) assert.ok(index.includes(`${url}.mdx)`), url)
+  for (const url of addresses)
+    assert.ok(index.includes(`${url}.mdx)`), url.href)
+  // Each page has a preview image of its own, and the build makes it.
+  const images = await Promise.all(
+    pages.map(async ({ pathname: path }) => {
+      const html = await (await fetch(origin + path)).text()
+      const image = html.match(
+        /<meta property="og:image" content="([^"]+)"/,
+      )?.[1]
+      assert.ok(image, `No preview image on ${path}`)
+      assert.match(
+        html,
+        /<meta name="twitter:card" content="summary_large_image"/,
+        path,
+      )
+      const file = await fetch(origin + new URL(image).pathname)
+      assert.equal(file.headers.get("content-type"), "image/png", image)
+      const bytes = Buffer.from(await file.arrayBuffer())
+      // The width and the height are in the first chunk of a PNG file.
+      assert.deepEqual(
+        [bytes.readUInt32BE(16), bytes.readUInt32BE(20)],
+        [1200, 630],
+      )
+      return image
+    }),
+  )
+  assert.equal(new Set(images).size, pages.length)
+  assert.equal((await fetch(`${origin}/og/docs/no-page.png`)).status, 404)
+  // Cloudflare caches robots.txt, so it must not get the one-year default of a static route.
+  const robots = await fetch(`${origin}/robots.txt`)
+  assert.equal(
+    robots.headers.get("cache-control"),
+    "public, max-age=0, must-revalidate",
+  )
+  // A crawler with a group of its own ignores the `*` group, so each group needs the full rules.
+  const groups = (await robots.text())
+    .split("\n\n")
+    .filter((block) => block.startsWith("User-Agent:"))
+  assert.equal(groups.length, 2)
+  for (const group of groups)
+    assert.ok(group.endsWith("\nAllow: /\nDisallow: /api/"), group)
   const config = await (
     await fetch(`${origin}/docs/self-hosting/configuration.mdx`)
   ).text()
@@ -52,10 +117,10 @@ test("the production docs expose search results and readable agent guides", asyn
   }
   // The accessible name must refer to the heading even if it contains inline code.
   const aws = await (
-    await fetch(`${origin}/docs/self-hosting/deployment/aws`)
+    await fetch(`${origin}/docs/self-hosting/deployment/aws-operations`)
   ).text()
   const headings = [...aws.matchAll(/<h2\b[^>]* id="([^"]+)"/g)]
-  assert.ok(headings.some(([, id]) => id.includes("install-ctxpipeaws-cdk")))
+  assert.ok(headings.some(([, id]) => id.includes("how-to-choose-size")))
   for (const [, id] of headings) {
     assert.ok(aws.includes(`aria-labelledby="copy-${id} ${id}"`), id)
   }

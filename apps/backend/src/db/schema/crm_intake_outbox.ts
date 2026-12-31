@@ -102,6 +102,17 @@ export const crmIntakeOutbox = pgTable(
       withTimezone: true,
       mode: "date",
     }),
+    /**
+     * The account group that the CRM last acknowledged for this user (ADR-074
+     * decision 8), only for a sent sign-up: the primary first, then the
+     * others in sorted order. Null: no group.
+     */
+    crmAccountIds: text("crm_account_ids").array(),
+    /** Lease or retry time until the intake acknowledges the account group. */
+    accountLinksDueAt: timestamp("account_links_due_at", {
+      withTimezone: true,
+      mode: "date",
+    }),
   },
   (t) => [
     // One sign-up row and one row of each milestone for each user.

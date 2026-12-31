@@ -1,12 +1,12 @@
 /**
- * The rate limits of Agent Vault wherever ctxpipe runs it: the AWS sandbox
- * host (this package), Compose (`x-agent-vault-limits` in
- * docker-compose.yml, kept equal by a backend test), and the backend's
- * contract tests. Hosted production sets the same `AUTH` and `LOCK` values in
- * the factory repo.
+ * The rate limits of Agent Vault with Docker sandboxes: Compose
+ * (`x-agent-vault-limits` in docker-compose.yml, kept equal by a backend test)
+ * and the backend's contract tests. The stack of this package has
+ * {@link AGENT_VAULT_NITRO_LIMIT_ENV}.
  *
- * - `PROXY`: all sandboxes of a turn share one vault, so the proxy tier is
- *   raised.
+ * - `PROXY`: counted for each vault, because each proxy token names an agent.
+ *   All sandboxes of a turn share one vault, and a package install makes many
+ *   requests at once, so the proxy tier is raised.
  * - `AUTH`: the pre-auth gate is off (CTO decision, CTX-1472). With the
  *   stock gate, 50 proxy-auth failures in 5 minutes from one peer address
  *   refuse each CONNECT from that address with 429. Many sandboxes share one
@@ -29,3 +29,26 @@ export const AGENT_VAULT_RATE_LIMIT_ENV = {
   AGENT_VAULT_RATELIMIT_AUTH_WINDOW: "1s",
   AGENT_VAULT_RATELIMIT_LOCK: "true",
 } as const
+
+/**
+ * The limits with Nitro sandboxes, as on hosted: one Agent Vault task serves
+ * all sessions, so the share of one vault must leave room for the others. A
+ * request over the 16 waits for up to 2 seconds. Measured on 2026-12-22: an npm
+ * and a pnpm install of about 800 packages end as with 256 at once.
+ */
+export const AGENT_VAULT_NITRO_LIMIT_ENV = {
+  ...AGENT_VAULT_RATE_LIMIT_ENV,
+  AGENT_VAULT_RATELIMIT_PROXY_RATE: "100",
+  AGENT_VAULT_RATELIMIT_PROXY_BURST: "1000",
+  AGENT_VAULT_RATELIMIT_PROXY_CONCURRENCY: "16",
+  // Agent Vault holds a request body without a length in memory. The largest
+  // bodies of a run are its model calls and the batches of the command channel
+  // (below 4 MiB).
+  AGENT_VAULT_MAX_REQUEST_BYTES: "6291456",
+} as const
+
+/**
+ * The most agent tasks that the backend runs at once (a backend test keeps it
+ * equal to the limit there). The memory of Agent Vault must hold them all.
+ */
+export const AGENT_TASK_LIMIT = 10

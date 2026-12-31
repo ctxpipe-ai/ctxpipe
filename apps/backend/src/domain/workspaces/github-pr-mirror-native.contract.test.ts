@@ -14,16 +14,27 @@ import { ownerUrlForMigrate } from "../../db/owner-migrate-url.js"
 import { connections } from "../../db/schema/connections.js"
 import { workspaces } from "../../db/schema/workspaces.js"
 import { upsertConnectionDirectory } from "../../models/connection-directory.js"
-import { listWorkspaceSourceRows } from "../../models/workspace-sources.js"
+import {
+  listWorkspaceSourceRows,
+  replaceWorkspaceSourceRows,
+} from "../../models/workspace-sources.js"
+import { reconcileWorkspaceWriteJob } from "../../models/workspace-write-jobs.js"
 import { listOrgLinkedRepositories } from "../../models/workspaces.js"
 import { enqueueWorkspaceTipCheck } from "../../openworkflow/enqueue-workspace-tip-check.js"
 import { readGithubMirrorFiles } from "../../openworkflow/github-mirror-steps.js"
 import { openWorkflowNamespaceId } from "../../openworkflow/namespace.js"
+import {
+  enqueueGithubMirrorRepairs,
+  githubMirrorRepair,
+} from "../../openworkflow/workflows/github-mirror-repair.js"
+import { githubSyncIssue } from "../../openworkflow/workflows/github-sync-issue.js"
 import { githubSyncPullRequest } from "../../openworkflow/workflows/github-sync-pull-request.js"
 import { workspaceConnectorMirror } from "../../openworkflow/workflows/workspace-connector-mirror.js"
 import { workspaceHydrate } from "../../openworkflow/workflows/workspace-hydrate.js"
+import { workspaceSemanticMerge } from "../../openworkflow/workflows/workspace-semantic-merge.js"
 import { workspaceTipCheck } from "../../openworkflow/workflows/workspace-tip-check.js"
 import { maybeEnqueueGithubPrMirror } from "../../routes/webhooks/github/github-pr-mirror-events.js"
+import { parseGithubPullRequestMarkdown } from "../../services/github/pull-request-mirror/converter.js"
 import botComments from "../../services/github/pull-request-mirror/fixtures/bot-comments.json" with { type: "json" }
 import {
   type NativeHydrationFixture,
@@ -145,6 +156,17 @@ function serveSourceGraphql(
     }),
   )
   return requests
+}
+
+/** Cancel each open run, then stop the worker. */
+async function stopAll(
+  f: NativeHydrationFixture,
+  worker: { stop: () => Promise<void> },
+) {
+  for (const run of (await f.backend.listWorkflowRuns({ limit: 200 })).data)
+    if (!["completed", "failed", "canceled"].includes(run.status))
+      await cancelWorkflowRunIfOpen(f.backend, run.id)
+  await worker.stop()
 }
 
 function mergedWebhook(number: number, repository = "fixture/source-app") {
@@ -422,12 +444,7 @@ it(
           expect(filesB).toContain(pullPath(7))
           expect(filesB).toContain(pullPath(8))
         } finally {
-          for (const run of (await f.backend.listWorkflowRuns({ limit: 200 }))
-            .data) {
-            if (!["completed", "failed", "canceled"].includes(run.status))
-              await cancelWorkflowRunIfOpen(f.backend, run.id)
-          }
-          await worker.stop()
+          await stopAll(f, worker)
           await withOrgDbContext(f.org.id, (db) =>
             db.delete(workspaces).where(eq(workspaces.id, workspaceB)),
           )
@@ -503,12 +520,7 @@ it(
           const tree = filesIn(f, f.remote)
           for (const number of merged) expect(tree).toContain(pullPath(number))
         } finally {
-          for (const run of (await f.backend.listWorkflowRuns({ limit: 200 }))
-            .data) {
-            if (!["completed", "failed", "canceled"].includes(run.status))
-              await cancelWorkflowRunIfOpen(f.backend, run.id)
-          }
-          await worker.stop()
+          await stopAll(f, worker)
         }
       },
     )
@@ -577,12 +589,7 @@ it(
           expect(mirrored).toContain("merged: false")
           expect(mirrored).toContain("mergedAt: null")
         } finally {
-          for (const run of (await f.backend.listWorkflowRuns({ limit: 200 }))
-            .data) {
-            if (!["completed", "failed", "canceled"].includes(run.status))
-              await cancelWorkflowRunIfOpen(f.backend, run.id)
-          }
-          await worker.stop()
+          await stopAll(f, worker)
         }
       },
     )
@@ -694,12 +701,7 @@ it(
             read("https://github.com/fixture/unlinked-app"),
           ).rejects.toThrow("not linked to this Workspace")
         } finally {
-          for (const run of (await f.backend.listWorkflowRuns({ limit: 200 }))
-            .data) {
-            if (!["completed", "failed", "canceled"].includes(run.status))
-              await cancelWorkflowRunIfOpen(f.backend, run.id)
-          }
-          await worker.stop()
+          await stopAll(f, worker)
         }
       },
     )
@@ -906,5 +908,583 @@ it(
           await cancelWorkflowRunIfOpen(f.backend, run.id)
       }
     })
+  },
+)
+
+/** Pull request #7 at one provider version, as GraphQL returns it. */
+function pullAt(updatedAt: string, comments: string[]) {
+  return graphqlPull(7, {
+    body: "Authored text: move the nightly export to the job queue.",
+    updatedAt,
+    comments: connection(
+      comments.map((body, index) => ({
+        databaseId: 21 + index,
+        url: `${SOURCE_URL}/pull/7#issuecomment-${21 + index}`,
+        author: { login: "alice", __typename: "User" },
+        body,
+        createdAt: `2026-03-0${1 + index}T00:00:00Z`,
+      })),
+    ),
+  })
+}
+
+const BASE = pullAt("2026-03-02T00:00:00.000Z", ["Keep the order."])
+const OLDER = pullAt("2026-03-03T00:00:00.000Z", [
+  "Keep the order.",
+  "Approved.",
+])
+const NEWER = pullAt("2026-03-04T00:00:00.000Z", [
+  "Keep the order.",
+  "Approved.",
+  "Follow-up is in the next pull request.",
+])
+
+type Pull = ReturnType<typeof pullAt>
+type SyncResult = Awaited<ReturnType<typeof githubSyncPullRequest.fn>>
+
+/**
+ * Two syncs of pull request #7 overlap (ADR-047, ADR-031 revision
+ * 2026-12-22). Run A reads `first` and builds its commit on the tip. While A
+ * asks for its commit subject, `interleave` changes the default branch (run B
+ * reads `second` and lands, or a host commit). Then A loses the push race.
+ */
+async function raceTwoSyncs(input: {
+  first: Pull
+  /**
+   * `fetch`: the change comes while run A reads GitHub, before A reads the
+   * tip; A then finds no change on its revision and writes on the new tip,
+   * with no push race and no merge child.
+   */
+  at?: "fetch"
+  interleave: (
+    f: NativeHydrationFixture,
+    sync: (pull: Pull) => Promise<SyncResult>,
+  ) => Promise<void>
+  check: (
+    f: NativeHydrationFixture,
+    result: {
+      /** The result of run A, or the error of its failed run. */
+      run: SyncResult | Error
+      mergeRequests: number
+      sync: (pull: Pull) => Promise<SyncResult>
+    },
+  ) => Promise<void>
+}) {
+  await withNativeHydrationFixture(
+    {
+      namespaceId: openWorkflowNamespaceId(),
+      github: true,
+      githubWriteView: "writable",
+      writeStatus: "writable",
+      files: FILES,
+    },
+    async (f) => {
+      await f.runner.cancelWorkflowRun(f.handle.workflowRun.id)
+      let pull: Pull = BASE
+      let armed = false
+      f.server.use(
+        http.post("https://api.github.com/graphql", async () => {
+          const answer = pull
+          if (armed && input.at === "fetch") {
+            armed = false
+            await input.interleave(f, sync)
+          }
+          return HttpResponse.json({ data: { repository: { pr7: answer } } })
+        }),
+      )
+      let mergeRequests = 0
+      const runner = new OpenWorkflow({ backend: f.backend })
+      const sync = async (next: Pull): Promise<SyncResult> => {
+        pull = next
+        const handle = await runner.runWorkflow(githubSyncPullRequest.spec, {
+          orgId: f.org.id,
+          workspaceId: f.workspaceId,
+          gitUrl: SOURCE_URL,
+          numbers: [7],
+        })
+        return handle.result({ timeoutMs: 60_000 })
+      }
+      f.server.use(
+        http.post(
+          "https://hydrate-model.test/v1/chat/completions",
+          async ({ request }) => {
+            const body = await request.clone().text()
+            if (body.includes("three-way Git file conflicts")) {
+              mergeRequests++
+              // A merge model answer must never reach a mirror file.
+              return HttpResponse.json({ error: "no merge" }, { status: 400 })
+            }
+            if (!armed || input.at === "fetch") return undefined
+            armed = false
+            await input.interleave(f, sync)
+            // The fixture answers the commit subject.
+            return undefined
+          },
+        ),
+      )
+      runner.implementWorkflow(
+        githubSyncPullRequest.spec,
+        githubSyncPullRequest.fn,
+      )
+      runner.implementWorkflow(
+        workspaceConnectorMirror.spec,
+        workspaceConnectorMirror.fn,
+      )
+      runner.implementWorkflow(
+        { ...workspaceSemanticMerge.spec, retryPolicy: { maximumAttempts: 1 } },
+        workspaceSemanticMerge.fn,
+      )
+      const worker = runner.newWorker({ concurrency: 4 })
+      try {
+        await worker.start()
+        await expect(sync(pull)).resolves.toEqual({ written: 1 })
+        armed = true
+        const run = await sync(input.first).catch((error: Error) => error)
+        // Run A lost the push race and handed its write to the merge child.
+        // A change before A read the tip gives no race.
+        expect(
+          (await f.backend.listWorkflowRuns({ limit: 200 })).data.filter(
+            (child) =>
+              child.workflowName === "workspace-write-semantic-merge" &&
+              (child.input as { workspaceId?: string }).workspaceId ===
+                f.workspaceId,
+          ),
+        ).toHaveLength(input.at === "fetch" ? 0 : 1)
+        await input.check(f, { run, mergeRequests, sync })
+      } finally {
+        await stopAll(f, worker)
+      }
+    },
+  )
+}
+
+const showPull = (f: NativeHydrationFixture) =>
+  f.git("--git-dir", f.remote, "show", `refs/heads/main:${pullPath(7)}`)
+const tipOf = (f: NativeHydrationFixture) =>
+  f.git("--git-dir", f.remote, "rev-parse", "refs/heads/main")
+
+it.each([
+  ["the older render lands second", OLDER, NEWER],
+  ["the newer render lands second", NEWER, OLDER],
+])(
+  "keeps the newest complete render byte for byte when %s, with no merge model",
+  { timeout: 180_000 },
+  async (_order, first, second) => {
+    await raceTwoSyncs({
+      first,
+      interleave: async (_f, sync) => {
+        await expect(sync(second)).resolves.toEqual({ written: 1 })
+      },
+      check: async (f, { run, mergeRequests, sync }) => {
+        expect(mergeRequests).toBe(0)
+        expect(run).toEqual({ written: 1 })
+        const kept = showPull(f)
+        expect(kept).toContain("Follow-up is in the next pull request.")
+        expect(kept).toContain("updatedAt: 2026-03-04T00:00:00.000Z")
+        expect(kept).not.toContain("<<<<<<<")
+        expect(parseGithubPullRequestMarkdown(`${kept}\n`)).toMatchObject({
+          number: 7,
+        })
+        // A clean sync of the newest version changes nothing: the file is
+        // that render, byte for byte.
+        const tip = tipOf(f)
+        await expect(sync(NEWER)).resolves.toEqual({ written: 1 })
+        expect(tipOf(f)).toBe(tip)
+      },
+    })
+  },
+)
+
+it(
+  "keeps the tip when a concurrent render of the same provider version landed first",
+  { timeout: 180_000 },
+  async () => {
+    await raceTwoSyncs({
+      first: NEWER,
+      interleave: async (_f, sync) => {
+        // The same provider version, rendered with other comments.
+        const twin = pullAt("2026-03-04T00:00:00.000Z", [
+          "Keep the order.",
+          "Approved, with one edit.",
+        ])
+        await expect(sync(twin)).resolves.toEqual({ written: 1 })
+      },
+      check: async (f, { run, mergeRequests }) => {
+        expect(mergeRequests).toBe(0)
+        expect(run).toEqual({ written: 1 })
+        expect(showPull(f)).toContain("Approved, with one edit.")
+        expect(showPull(f)).not.toContain("Follow-up")
+      },
+    })
+  },
+)
+
+it(
+  "does not bring back a pull request file that another writer removed during the sync",
+  { timeout: 180_000 },
+  async () => {
+    await raceTwoSyncs({
+      first: NEWER,
+      interleave: async (f) => {
+        // A host cleanup removes the mirror file on the default branch.
+        f.git("fetch", "--quiet", f.remote, "main")
+        f.git("reset", "--hard", "--quiet", "FETCH_HEAD")
+        f.git("rm", "-q", pullPath(7))
+        f.git("commit", "-q", "-m", "Remove the pull request mirror")
+        f.git("push", "--quiet", f.remote, "HEAD:main")
+      },
+      check: async (f, { run, mergeRequests }) => {
+        expect(mergeRequests).toBe(0)
+        expect(run).toEqual({ written: 1 })
+        expect(filesIn(f, f.remote)).not.toContain(pullPath(7))
+      },
+    })
+  },
+)
+
+it(
+  "keeps the newer render when a sync with no change writes again on a moved tip",
+  { timeout: 180_000 },
+  async () => {
+    await raceTwoSyncs({
+      // Run A reads the version that the tip already has.
+      first: BASE,
+      at: "fetch",
+      interleave: async (_f, sync) => {
+        await expect(sync(NEWER)).resolves.toEqual({ written: 1 })
+      },
+      check: async (f, { run, mergeRequests, sync }) => {
+        expect(mergeRequests).toBe(0)
+        expect(run).toEqual({ written: 1 })
+        expect(showPull(f)).toContain("Follow-up is in the next pull request.")
+        const tip = tipOf(f)
+        await expect(sync(NEWER)).resolves.toEqual({ written: 1 })
+        expect(tipOf(f)).toBe(tip)
+      },
+    })
+  },
+)
+
+it(
+  "stops with a visible reason when another write leaves the file with no known order, and the next sync repairs it",
+  { timeout: 180_000 },
+  async () => {
+    // The label of a merge that had no model answer (before ADR-031,
+    // revision 2026-12-22).
+    const MARKED =
+      "<<<<<<< default branch\nA\n=======\nB\n>>>>>>> ctxpipe write (the merge model gave no answer; keep the correct lines and remove these markers)\n"
+    await raceTwoSyncs({
+      first: NEWER,
+      interleave: async (f) => {
+        // Another write leaves conflict markers in the file: no update time
+        // tells which version is newer.
+        f.git("fetch", "--quiet", f.remote, "main")
+        f.git("reset", "--hard", "--quiet", "FETCH_HEAD")
+        writeFileSync(
+          join(f.directory, pullPath(7)),
+          `${showPull(f).replace("---\n", `---\n${MARKED}`)}\n`,
+        )
+        f.git("commit", "-q", "-am", "Leave conflict markers")
+        f.git("push", "--quiet", f.remote, "HEAD:main")
+      },
+      check: async (f, { run, mergeRequests, sync }) => {
+        expect(mergeRequests).toBe(0)
+        expect(run).toBeInstanceOf(Error)
+        // The file keeps its version, and the job names the path.
+        expect(showPull(f)).toContain(MARKED.trim())
+        const [mirror] = (
+          await f.backend.listWorkflowRuns({ limit: 200 })
+        ).data.filter(
+          (child) =>
+            child.workflowName === "workspace-write-connector-mirror" &&
+            child.status === "failed",
+        )
+        if (!mirror) throw new Error("No failed mirror run")
+        const { jobId } = mirror.input as { jobId: string }
+        const job = await withOrgIdContext(f.org, () =>
+          reconcileWorkspaceWriteJob(jobId),
+        )
+        expect(job).toMatchObject({
+          status: "failed",
+          payload: {
+            failureReason: expect.stringContaining(
+              `${pullPath(7)} at the same time`,
+            ),
+          },
+        })
+        // The next sync finds the file unchanged since it read it: the
+        // complete render repairs it.
+        await expect(sync(NEWER)).resolves.toEqual({ written: 1 })
+        expect(showPull(f)).not.toContain("<<<<<<<")
+        expect(showPull(f)).toContain("Follow-up is in the next pull request.")
+      },
+    })
+  },
+)
+
+/** A file that a merge with no model answer left with markers. */
+const damaged = (title: string) =>
+  `---\nsource: github\n<<<<<<< default branch\nupdatedAt: 2026-03-02T00:00:00.000Z\n=======\nupdatedAt: 2026-03-01T00:00:00.000Z\n>>>>>>> ctxpipe write (the merge model gave no answer; keep the correct lines and remove these markers)\n---\n\n# ${title}\n`
+
+const repairRunsOf = async (f: NativeHydrationFixture) =>
+  (await f.backend.listWorkflowRuns({ limit: 200 })).data.filter(
+    (run) => run.workflowName === "github-mirror-repair",
+  )
+
+it(
+  "copies a damaged pull request and issue from GitHub again after a hydrate, with no action of a person (CTX-1104)",
+  { timeout: 180_000 },
+  async () => {
+    const issuePath = "github/issues/fixture/source-app/8.md"
+    await withNativeHydrationFixture(
+      {
+        ...backfillFixture,
+        files: [
+          {
+            path: ".ctxpipe/sources.yaml",
+            body: `${SOURCES}  - id: no-connection\n    provider: github\n    connection: con_missing\n    repositories: [fixture/no-connection]\n`,
+          },
+          { path: pullPath(7), body: damaged("Pull request") },
+          { path: issuePath, body: damaged("Issue") },
+          // GitHub has no pull request with this number.
+          { path: pullPath(5), body: damaged("Missing") },
+          // A person wrote this conflict on GitHub: it is not damage.
+          {
+            path: pullPath(6),
+            body: `---\nsource: github\n---\n\n# Pull request\n\n${damaged("Text")}`,
+          },
+          // Not a file name of the mirror.
+          {
+            path: "github/pulls/fixture/source-app/7--notes.md",
+            body: damaged("Notes"),
+          },
+          {
+            path: "github/issues/fixture/source-app/8.notes.md",
+            body: damaged("Notes"),
+          },
+          // No source of the Workspace has this repository.
+          {
+            path: "github/pulls/fixture/unlinked-app/9--90.md",
+            body: damaged("Unlinked"),
+          },
+          // The connection of this source does not exist.
+          {
+            path: "github/pulls/fixture/no-connection/9--90.md",
+            body: damaged("No connection"),
+          },
+        ],
+      },
+      async (f) => {
+        /** The queries that read one item by its number. */
+        const reads: string[] = []
+        f.server.use(
+          http.post("https://api.github.com/graphql", async ({ request }) => {
+            const { query, variables } =
+              (await request.json()) as GraphqlRequest
+            const empty = { pageInfo: { hasNextPage: false }, nodes: [] }
+            // The backfills of the new link find nothing.
+            if (query.includes("ClosedPullRequests"))
+              return HttpResponse.json({
+                data: { repository: { pullRequests: empty } },
+              })
+            if (query.includes("GithubIssuePage"))
+              return HttpResponse.json({
+                data: { repository: { issues: empty } },
+              })
+            if (query.includes("query GithubIssue(")) {
+              reads.push(`issue ${variables.number}`)
+              return HttpResponse.json({
+                data: {
+                  repository: {
+                    issue: {
+                      id: "I_8",
+                      number: 8,
+                      url: `${SOURCE_URL}/issues/8`,
+                      title: "Problem 8",
+                      body: "Steps to see it.",
+                      state: "OPEN",
+                      stateReason: null,
+                      createdAt: "2026-03-01T00:00:00Z",
+                      updatedAt: "2026-03-02T00:00:00Z",
+                      closedAt: null,
+                      author: { login: "alice", __typename: "User" },
+                      labels: { nodes: [] },
+                      assignees: { nodes: [] },
+                      comments: empty,
+                      closedByPullRequestsReferences: { nodes: [] },
+                    },
+                  },
+                },
+              })
+            }
+            const number = Number(/pr(\d+): pullRequest/.exec(query)?.[1])
+            reads.push(`pull ${number}`)
+            return HttpResponse.json(
+              number === 7
+                ? { data: { repository: { pr7: graphqlPull(7) } } }
+                : {
+                    data: { repository: { [`pr${number}`]: null } },
+                    errors: [
+                      {
+                        type: "NOT_FOUND",
+                        path: ["repository", `pr${number}`],
+                        message: "Could not resolve to a PullRequest",
+                      },
+                    ],
+                  },
+            )
+          }),
+        )
+        await f.worker.start()
+        await f.handle.result({ timeoutMs: 60_000 })
+        // The hydrate worker has no mirror workflow: each claim of a run by it
+        // doubles the delay of that run.
+        await f.worker.stop()
+
+        const [repair, ...others] = await repairRunsOf(f)
+        expect(others).toEqual([])
+        const input = repair?.input as { items: unknown[] }
+        expect(input).toMatchObject({
+          workspaceId: f.workspaceId,
+          gitUrl: SOURCE_URL,
+        })
+        expect(input.items).toHaveLength(3)
+        expect(input.items).toEqual(
+          expect.arrayContaining([
+            { folder: "pulls", number: 7 },
+            { folder: "pulls", number: 5 },
+            { folder: "issues", number: 8 },
+          ]),
+        )
+
+        // A worker of an earlier release has the two syncs and no repair. It
+        // gives the run back, and it reads no item.
+        const earlier = new OpenWorkflow({ backend: f.backend })
+        const current = new OpenWorkflow({ backend: f.backend })
+        for (const runner of [earlier, current]) {
+          runner.implementWorkflow(
+            githubSyncPullRequest.spec,
+            githubSyncPullRequest.fn,
+          )
+          runner.implementWorkflow(githubSyncIssue.spec, githubSyncIssue.fn)
+        }
+        current.implementWorkflow(
+          githubMirrorRepair.spec,
+          githubMirrorRepair.fn,
+        )
+        current.implementWorkflow(
+          workspaceConnectorMirror.spec,
+          workspaceConnectorMirror.fn,
+        )
+        const earlierWorker = earlier.newWorker({ concurrency: 1 })
+        await earlierWorker.start()
+        try {
+          await expect
+            .poll(async () => (await repairRunsOf(f)).map((run) => run.error), {
+              timeout: 60_000,
+              interval: 250,
+            })
+            .toEqual([
+              { message: expect.stringContaining("is not registered") },
+            ])
+        } finally {
+          await earlierWorker.stop()
+        }
+        expect(reads).toEqual([])
+
+        const worker = current.newWorker({ concurrency: 2 })
+        try {
+          await worker.start()
+          await expect
+            .poll(
+              async () => (await repairRunsOf(f)).map((run) => run.output),
+              { timeout: 90_000, interval: 250 },
+            )
+            .toEqual([{ written: 2 }])
+          expect(reads.sort()).toEqual(["issue 8", "pull 5", "pull 7"])
+          expect(showPull(f)).not.toContain("<<<<<<<")
+          expect(
+            parseGithubPullRequestMarkdown(`${showPull(f)}\n`),
+          ).toMatchObject({ number: 7, title: "Ship change 7" })
+          const issue = f.git(
+            "--git-dir",
+            f.remote,
+            "show",
+            `refs/heads/main:${issuePath}`,
+          )
+          expect(issue).not.toContain("<<<<<<<")
+          expect(issue).toContain("Problem 8")
+        } finally {
+          await stopAll(f, worker)
+        }
+      },
+    )
+  },
+)
+
+it(
+  "starts one bounded repair for a day, and reads GitHub no more when the source goes away before a retry (CTX-1104)",
+  { timeout: 120_000 },
+  async () => {
+    await withNativeHydrationFixture(
+      { ...backfillFixture, units: 1 },
+      async (f) => {
+        await f.publish()
+        // Only the worker of this test can claim the second attempt.
+        await f.worker.stop()
+        // Many made-up files: items of the source, and other repositories.
+        const files = Array.from(
+          { length: 30 },
+          (_, index) => index + 1,
+        ).flatMap((number) => [
+          { path: pullPath(number), content: damaged("Made up") },
+          {
+            path: `github/issues/fixture/unlinked-${number}/1.md`,
+            content: damaged("Made up"),
+          },
+        ])
+        const target = { orgId: f.org.id, workspaceId: f.workspaceId }
+        await enqueueGithubMirrorRepairs({ ...target, files })
+        await enqueueGithubMirrorRepairs({
+          ...target,
+          files: files.slice(-10),
+        })
+        const [repair, ...others] = await repairRunsOf(f)
+        expect(others).toEqual([])
+        expect(repair?.input).toHaveProperty("items.length", 20)
+
+        let reads = 0
+        f.server.use(
+          http.post("https://api.github.com/graphql", async ({ request }) => {
+            // The backfill of the same source reads with a different query.
+            if ((await request.text()).includes("PullRequestsByNumber")) reads++
+            // The source goes away during the read, and the read fails.
+            await replaceWorkspaceSourceRows({
+              ...target,
+              revision: f.sha,
+              rows: [],
+            })
+            return HttpResponse.json({
+              errors: [{ message: "Fixture outage" }],
+            })
+          }),
+        )
+        const runner = new OpenWorkflow({ backend: f.backend })
+        runner.implementWorkflow(githubMirrorRepair.spec, githubMirrorRepair.fn)
+        const worker = runner.newWorker({ concurrency: 1 })
+        try {
+          await worker.start()
+          await expect
+            .poll(
+              async () => (await repairRunsOf(f)).map((run) => run.output),
+              { timeout: 60_000, interval: 250 },
+            )
+            .toEqual([{ written: 0, skipped: "no_source" }])
+          expect(reads).toBe(1)
+        } finally {
+          await stopAll(f, worker)
+        }
+      },
+    )
   },
 )

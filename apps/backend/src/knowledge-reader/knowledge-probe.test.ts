@@ -397,10 +397,6 @@ describe("the provider probe", () => {
       }),
       expect.objectContaining({ name: "chat openai/high-model", pass: true }),
       expect.objectContaining({
-        name: "chat anthropic/claude-haiku-4-5",
-        pass: true,
-      }),
-      expect.objectContaining({
         name: "allowlist-control-without-only",
         pass: true,
         status: 200,
@@ -497,7 +493,6 @@ describe("the provider probe", () => {
     expect(bodies.tiers).toEqual([
       { model: "openai/fast-model", provider: BLOCK },
       { model: "openai/high-model", provider: BLOCK },
-      { model: "anthropic/claude-haiku-4-5", provider: BLOCK },
     ])
     const [, , , , outside, outsideRefused] = bodies.embeddings
     const { provider: queryProvider, ...query } = bodies.embeddings[0] ?? {}
@@ -628,7 +623,6 @@ describe("the provider probe", () => {
       "vision-refused-without-zdr-endpoint": false,
       "chat openai/fast-model": true,
       "chat openai/high-model": true,
-      "chat anthropic/claude-haiku-4-5": true,
       "allowlist-control-without-only": true,
       "allowlist-refused-outside-list": true,
       "provider-allowlist": true,
@@ -715,7 +709,7 @@ describe("the provider probe", () => {
     // only the provider list.
     expect(result.checks.map((check) => [check.pass, check.status])).toEqual([
       [true, 200],
-      ...Array.from({ length: 14 }, () => [false, null]),
+      ...Array.from({ length: 13 }, () => [false, null]),
       [true, null],
     ])
     expect(result.checks[2]?.error).toBe(

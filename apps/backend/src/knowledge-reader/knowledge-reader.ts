@@ -1,5 +1,7 @@
+import { chunkSection } from "../domain/workspaces/knowledge-chunks.js"
 import type { RelatedInput } from "../domain/workspaces/related-results.js"
 import { planeModelsReachable } from "../knowledge-plane/model-settings.js"
+import type { ChunkLines } from "../knowledge-store/knowledge-store.js"
 import { McpToolError } from "../mcp/framework/tool-errors.js"
 import type { CallOrg } from "../mcp/framework/tool-org.js"
 import {
@@ -30,9 +32,21 @@ export type SearchRequest = {
   updatedAfter?: Date
   /** Default 10, at most 50. */
   limit?: number
+  /**
+   * With a short best chunk, the hit also has the first chunk of its unit.
+   * Only a caller that shows the passages needs this read.
+   */
+  openings?: true
 }
 
-/** The best chunk of one unit. */
+/**
+ * True when the text of the best chunk is short (a comment): it does not say
+ * what its unit is about.
+ */
+export const needsOpening = (best: ChunkLines, title: string | null) =>
+  chunkSection(best.text, title).length < 600
+
+/** One unit that the search found. */
 export type KnowledgeHit = {
   workspaceId: string
   unitId: string
@@ -48,11 +62,14 @@ export type KnowledgeHit = {
   createdAt: Date | null
   updatedAt: Date | null
   expiresAt: Date | null
-  /** 1-based file lines of the chunk, inclusive. */
-  startLine: number
-  endLine: number
-  /** Title and heading path, then the section text. */
-  text: string
+  /**
+   * The chunk that matches best, then the first chunk of the unit when the
+   * request asks for `openings` and the best one is short, then the other
+   * chunks that Jev read.
+   */
+  passages: [ChunkLines, ...ChunkLines[]]
+  /** All chunks of the unit. Null: not known. */
+  chunkCount: number | null
   /** The claims of the unit. Front matter can hold facts that no chunk states. */
   claims: Array<{ predicate: string | null; to: string }>
   /** The linked items of the unit, best first (ADR-051 section 12). */

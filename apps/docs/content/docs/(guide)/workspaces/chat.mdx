@@ -62,7 +62,9 @@ finishes a task.
 
 ## Publish with a pull request
 
-The header of the conversation has these actions:
+The header of the conversation has these actions. The line above the message
+box shows the same actions, and it says where your changes are and what to do
+next:
 
 - **Sync** (the cloud-upload icon) shows when the sandbox has changes that
   GitHub does not have. It commits all changes in the sandbox, yours and the
@@ -71,6 +73,9 @@ The header of the conversation has these actions:
   the default branch.
 - **Show PR** opens that pull request while it is open. Later pushes go into
   the same pull request.
+
+When **Sync** or **Create PR** fails, the line gives the cause until you try
+again or send a message.
 
 Review and merge the pull request like any other. After the merge, the
 Workspace indexes the new commit, and the next message continues on a new
@@ -89,9 +94,8 @@ Each conversation runs in its own isolated sandbox, with a copy of the
 Workspace repository. The first message can take longer while the sandbox
 starts (**Setting up sandbox**). Later messages use the same sandbox.
 
-On hosted ctxpipe, each conversation gets its own
-[Amazon Bedrock AgentCore](https://aws.amazon.com/bedrock/agentcore/) session,
-in its own microVM. No other conversation or organization shares it.
+On hosted ctxpipe, each conversation gets its own virtual machine with its
+own kernel. No other conversation or organization shares it.
 
 - **Commits stay.** A sandbox stops after 5 minutes without use. Before it
   stops, ctxpipe pushes the commits that are not on GitHub to the branch of
@@ -132,10 +136,10 @@ relationship too strongly. For important answers:
 - check the indexing status in **Settings**;
 - read the current code before a risky change.
 
-Each person who can read the Workspace repository can read the content that
-connectors mirrored into it. The access settings of the repository therefore
-also control who can read captured Slack threads and mirrored Linear, Notion,
-or Confluence content.
+Each member of the organization can open each Workspace. Thus each member can
+read the content that connectors mirrored into it, such as captured Slack
+threads and Linear, Notion, or Confluence content. The access settings of the
+Workspace repository control only who can read these files in git.
 
 ## Use the same context from your coding agent
 

@@ -3,8 +3,8 @@ import { queryOptions, useQuery } from "@tanstack/react-query"
 import { apiFetch, readApiJson } from "./api-result"
 
 /**
- * Better Auth `/.auth/api/config`: the social `providers`, and the GitHub
- * authorize page of the deployment. Shared query key everywhere we gate UI
+ * Better Auth `/.auth/api/config`: the social `providers`, the GitHub
+ * authorize page of the deployment, and whether it has a billing service. Shared query key everywhere we gate UI
  * on config load.
  */
 export const authConfigQuery = queryOptions({
@@ -14,7 +14,11 @@ export const authConfigQuery = queryOptions({
     // TODO: the Better Auth config route is outside the Hono client, so the body is not checked.
     return (await readApiJson(res, {
       message: "Failed to load auth config",
-    })) as { providers?: string[]; githubAuthorizeUrl?: string }
+    })) as {
+      providers?: string[]
+      githubAuthorizeUrl?: string
+      billing?: boolean
+    }
   },
   staleTime: Number.POSITIVE_INFINITY,
 })

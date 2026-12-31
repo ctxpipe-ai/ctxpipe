@@ -14,6 +14,8 @@ import type { AppEnv } from "../../../app/env.js"
 import { parseEnv } from "../../../config/env.js"
 import { getSystemDb } from "../../../db/client.js"
 import { accounts, members, users } from "../../../db/schema/auth.js"
+import { decryptForgeSecret } from "../../../lib/connection-config.js"
+import { isConnectionSecretCiphertext } from "../../../lib/connection-secrets.js"
 import { buildForgeAppManifestYml } from "../../../lib/forge-app-manifest.js"
 import {
   getForgeInstallationByConnectionId,
@@ -169,6 +171,13 @@ async function addPending(config: { appId?: string } = {}) {
   return { connectionId, atlassianAccountId }
 }
 
+/** The stored token is ciphertext, and it decrypts to `token`. */
+async function expectStoredSystemToken(connectionId: string, token: string) {
+  const stored = (await connection(connectionId)).appSystemToken ?? ""
+  expect(isConnectionSecretCiphertext(stored)).toBe(true)
+  expect(decryptForgeSecret(stored, parseEnv(process.env))).toBe(token)
+}
+
 async function connection(connectionId: string) {
   const row = await getForgeInstallationByConnectionId(seed.orgId, connectionId)
   if (!row) throw new Error(`connection ${connectionId} is missing`)
@@ -265,9 +274,7 @@ describe("Forge install event (Postgres)", () => {
     )
 
     expect(res.status).toBe(204)
-    expect((await connection(installed)).appSystemToken).toBe(
-      "new_system_token",
-    )
+    await expectStoredSystemToken(installed, "new_system_token")
     expect((await connection(pending.connectionId)).status).toBe("pending")
   })
 
@@ -369,7 +376,7 @@ describe("Forge token refresh (Postgres)", () => {
       await bearer(claimsForApp(hostedAppAri, site)),
     )
     expect(res.status).toBe(204)
-    expect((await connection(id)).appSystemToken).toBe("new_system_token")
+    await expectStoredSystemToken(id, "new_system_token")
   })
 
   it("refuses another app", async () => {
@@ -380,6 +387,6 @@ describe("Forge token refresh (Postgres)", () => {
       await bearer(claimsForApp(appAri(), site)),
     )
     expect(res.status).toBe(401)
-    expect((await connection(id)).appSystemToken).toBe("old_system_token")
+    await expectStoredSystemToken(id, "old_system_token")
   })
 })

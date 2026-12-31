@@ -28,14 +28,14 @@ type ShardStepBox = { handle: { id: string }; root: RootExec }
  * sandbox with a new vault, session and CA, and prepares it again.
  */
 export async function withShardStep<T, B extends ShardStepBox>(input: {
-  /** The root commands of the sandbox that exists already; null: none. */
-  existingRoot: RootExec | null
+  /** The sandbox that exists already, and its root commands; null: none. */
+  existing: { id: string; root: RootExec } | null
   /** The bundle name of the step. */
   bundle: string
   /** True when the source is a plain git repository. */
   plainGitSource: boolean
-  /** Set the Agent Vault rules of the sandbox again. */
-  refresh: (fetchSource: boolean) => Promise<void>
+  /** Set the Agent Vault rules of the sandbox `sandboxId` again. */
+  refresh: (fetchSource: boolean, sandboxId: string) => Promise<void>
   /** Destroy the sandbox and its vault. */
   destroy: () => Promise<void>
   /** Attach to the existing sandbox, or make one. */
@@ -47,9 +47,9 @@ export async function withShardStep<T, B extends ShardStepBox>(input: {
   stopAgents: (root: RootExec) => Promise<void>
   logContext: { orgId: string; runId: string }
 }): Promise<T> {
-  const refresh = async (fetchSource: boolean) => {
+  const refresh = async (fetchSource: boolean, sandboxId: string) => {
     try {
-      await input.refresh(fetchSource)
+      await input.refresh(fetchSource, sandboxId)
     } catch (error) {
       if (error instanceof RunVaultLostError) {
         log.warn({
@@ -63,14 +63,14 @@ export async function withShardStep<T, B extends ShardStepBox>(input: {
       throw error
     }
   }
-  const preparedBundle = input.existingRoot
-    ? await ingestShardPreparedBundle(input.existingRoot)
+  const preparedBundle = input.existing
+    ? await ingestShardPreparedBundle(input.existing.root)
     : null
   const prepare = preparedBundle === null
   const fetchSource = prepare && input.plainGitSource
   // A new sandbox gets the source fetch rules at create; an existing one
   // gets this step's rules now.
-  if (input.existingRoot) await refresh(fetchSource)
+  if (input.existing) await refresh(fetchSource, input.existing.id)
   const box = await input.attach()
   try {
     if (prepare) {
@@ -79,7 +79,7 @@ export async function withShardStep<T, B extends ShardStepBox>(input: {
       } finally {
         // The source fetch ends with the prepare, before an agent runs,
         // also when the prepare fails.
-        if (fetchSource) await refresh(false)
+        if (fetchSource) await refresh(false, box.handle.id)
       }
     } else if (preparedBundle !== input.bundle) await input.refreshBundle(box)
     return await input.run(box)

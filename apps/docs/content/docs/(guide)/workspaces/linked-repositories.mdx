@@ -64,7 +64,7 @@ Open **Settings → Sources**. If progress stops, open the run and
 | **Indexed with issues** | Search works, but part of the index failed, usually code navigation for one language. The row shows the reason. |
 
 Indexing runs again when the linked branch or tag changes. The row of the
-repository in the **Sources** card of **Settings** shows the progress of each
+repository in the **Sources** row of **Settings** shows the progress of each
 run.
 
 ## Pin a branch or tag
@@ -109,8 +109,9 @@ URL must:
 - have no user name, password, query, or fragment.
 
 ctxpipe does not support ssh (`git@…`, `ssh://`), `git://`, or `file://` URLs,
-and does not follow a redirect. Use the exact clone URL. A repository that
-needs a credential works only on GitHub, through the GitHub App.
+and does not follow a redirect. Use the exact clone URL. The URL can end with
+`.git` one time, not two times (`tools.git.git`). A repository that needs a
+credential works only on GitHub, through the GitHub App.
 
 To read a repository at a fixed commit, add `commit` with the full commit SHA
 (40 lowercase hexadecimal digits):
@@ -130,7 +131,7 @@ do not agree, the repository follows its default branch. A pin has no effect on
 a repository that ctxpipe reads through the GitHub App. To follow the branch
 again, remove `commit`.
 
-A self-hosted deployment can also read a git server inside your network. See
+A Docker Compose deployment can also read a git server inside your network. See
 [Plain git repositories](/docs/self-hosting/configuration#plain-git-repositories)
 in the self-hosting configuration.
 
@@ -150,5 +151,6 @@ ctxpipe only reads a linked repository. It never writes to it. See
 
 For a linked GitHub repository, ctxpipe also mirrors its issues and its closed
 pull requests into `github/issues/` and `github/pulls/` in the Workspace
-repository. When you unlink, new items stop, and the files already mirrored
-stay. See [GitHub connector](/docs/connections/source-connectors/github).
+repository. When you unlink, new items stop, and ctxpipe deletes these files. They
+stay if the Workspace is below format 3, or if ctxpipe cannot confirm the unlink.
+See [GitHub connector](/docs/connections/source-connectors/github#closed-pull-requests).

@@ -11,7 +11,7 @@ import {
 } from "./queries"
 
 /**
- * The automatic-upgrades setting of the Upgrades card (CTX-980), as a switch
+ * The automatic-upgrades setting of the Upgrades row (CTX-980), as a switch
  * with one line of help under it. Git holds the setting: the server reads it
  * on each request, and a save is a commit. The switch shows the new position
  * while the commit runs, then the saved setting. Only an owner or admin can

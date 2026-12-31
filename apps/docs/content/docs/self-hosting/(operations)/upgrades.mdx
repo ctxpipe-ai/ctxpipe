@@ -109,18 +109,19 @@ deployments.
 
 #### Where to find the upgrades
 
-- **Workspace settings:** open the Workspace, then **Settings**. The
-  **Status** group lists each open item. It also shows the format of the
-  repository, the format that ctxpipe reads, and the automatic-upgrades
-  setting.
+- **Workspace settings:** open the Workspace, then **Settings**. The list at
+  the top has each item that needs a person. The **Upgrades** row has each open
+  item, the format of the repository, the format that ctxpipe reads, and the
+  automatic-upgrades setting.
 - **Home alert:** the organization home page shows one alert for each
-  Workspace that has an item to finish. Click **Review upgrade** to open the
+  Workspace that has an item to finish. Click its title to open the
   Workspace settings. The alert shows nothing when no item is pending.
 
 #### Who can start an item
 
-An organization owner or admin can click **Start**. A member sees the
-upgrades but gets **Ask an admin** in place of the button.
+An organization owner or admin can click **Start the upgrade** or **Start the
+re-ingestion**. A member sees the upgrades but gets **Ask an admin** in place
+of the button.
 
 #### Item status
 
@@ -129,11 +130,12 @@ and the reasons for a blocked item, see
 [Upgrades](/docs/workspaces/settings#upgrades) in Workspace settings.
 
 If someone closes the pull request without a merge, the item goes back to
-**Ready to start** with a note. Click **Start** to open a new pull request.
+**Ready to start** with a note. Click **Start the upgrade** to open a new pull
+request.
 
 #### Step 1 to 3: the git upgrade
 
-1. Click **Start** on the git upgrade. ctxpipe opens one pull request for the
+1. Click **Start the upgrade**. ctxpipe opens one pull request for the
    Workspace on the branch `ctxpipe/upgrade/format-<target>`. ctxpipe never
    pushes to the default branch.
 2. The pull request holds one commit for each step that changes a file. The
@@ -165,8 +167,8 @@ request description is the report. It lists each item that a step kept, added,
 or could not move, for example a connection that maps to no Workspace. Read
 the report before you merge.
 
-**A merge is a second approval.** The click on **Start** approves the pull
-request. The merge approves the change to your repository. Without a merge,
+**A merge is a second approval.** The click on **Start the upgrade** approves
+the pull request. The merge approves the change to your repository. Without a merge,
 the format stays the same.
 
 #### Re-ingestion
@@ -262,7 +264,7 @@ re-ingestion did yet. Since 4.0.0, the knowledge tools read only the knowledge
 store, which reads only the Workspace repository. So MCP and chat do not find
 this knowledge until you do these steps for each Workspace:
 
-1. Open the Workspace, then **Settings**. On the **Upgrades** card, a warning
+1. Open the Workspace, then **Settings**. In the **Upgrades** row, a warning
    shows the count of knowledge files that are not in the repository.
 2. If the Workspace is below format 3, start the format upgrade. Then merge
    its pull request.
@@ -277,20 +279,17 @@ When a Workspace still has such files, MCP tells the agent. `search_knowledge`, 
 `notices` entry with the count and the action. `read_file`, `list_files`, and `follow_links` add the same text to an
 `unknown_ref` error.
 
-### AWS CDK sandbox host
+### AWS CDK agent sandboxes
 
-The chat sandbox host is **on by default**. A deploy of this release adds one
-EC2 host. The default instance for `size: "small"` is `t4g.medium`
-(2 vCPU, 4 GiB, 30 GB Docker volume). It costs about **$28 a month** in
-us-east-1. That is the bottom of the $28 to $107 range of the three `size`
-profiles. It runs about 6 active sandboxes at once, which is the smallest
-instance that meets the sandbox needs. See
-[the sandbox host](/docs/self-hosting/deployment/aws-operations#chat-sandbox-host) for
-the larger sizes.
+The first deploy of 4.0.0 adds the agent sandboxes and Agent Vault. At rest,
+they cost about **$80 a month** for one `m8g.large` instance and about
+**$14 a month** for the Agent Vault task, in us-east-1. The cost is the same for
+each `size`. With `agentPoolSize: 0`, no instance runs at rest. See
+[Agent sandboxes](/docs/self-hosting/deployment/aws-operations#agent-sandboxes)
+for the capacity and the Regions.
 
-To turn the host off, set `sandboxHost: { enabled: false }` on `CtxPipe`. The
-deploy then adds no EC2 host and gives the services no sandbox host settings.
-Without the host, chat is off. It answers "sandbox unavailable" (503).
+- The package needs `aws-cdk-lib` 2.278.0 or later.
+- If you set `network`, also set `network.agentSubnetCidr`.
 
 ### New codesearch data location
 
@@ -387,7 +386,7 @@ you go back.
 The first upgrade to a version with the knowledge store adds one EC2 host for
 ClickHouse, an EBS data volume, and an S3 bucket. The host is always on: no
 prop turns it off. At `size: "small"` it is a `t4g.large` with a 50 GB volume,
-for about **$55 a month** in us-east-1. The deploy waits until ClickHouse
+for about **$54 a month** in us-east-1. The deploy waits until ClickHouse
 answers. Then the migrate task makes its tables and its two users, before the
 services roll. See
 [the knowledge store](/docs/self-hosting/deployment/aws-operations#knowledge-store) for
@@ -505,7 +504,7 @@ After deployment:
 | Codesearch | Search and file retrieval work for an indexed repository |
 | Knowledge plane | After the first projection, `search_knowledge` returns results, and the graph of the Workspace loads |
 | MCP | MCP client connects using OAuth |
-| Workspace chat | A conversation answers, and its sandbox shows on the Docker daemon (see [Operations](/docs/self-hosting/operations)) |
+| Workspace chat | A conversation answers, and its sandbox shows on the Docker daemon, or as an ECS task on AWS (see [Operations](/docs/self-hosting/operations)) |
 | Connectors | GitHub webhooks, scoped mirrors, and Slack thread capture still work |
 | Observability | Logs and traces continue to reach your configured sinks |
 
@@ -592,7 +591,7 @@ Before you upgrade again, also give codesearch a new, empty data location:
 | Worker | Workflow compatibility, connector job changes, Forge provisioning changes |
 | UI | Build-time public URL values, connector wizard behavior |
 | Codesearch | Index format or clone/cache behavior |
-| Chat sandboxes | Chat image changes, Docker daemon and TLS settings, sandbox host size (AWS) |
+| Agent sandboxes | Image changes; Docker daemon and TLS settings (Docker Compose); the EC2 quota and the subnet of the agent tasks (AWS) |
 | Knowledge store | ClickHouse migrations, and full rebuilds of the knowledge store after an index format change |
 | Model provider | Default model names, embedding dimensions, provider-specific auth |
 

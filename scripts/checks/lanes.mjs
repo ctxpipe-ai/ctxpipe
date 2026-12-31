@@ -20,7 +20,6 @@ import {
   loggedAsync,
   withSlot,
 } from "./log.mjs"
-import { prerequisiteInputs } from "./prerequisites.mjs"
 import { freshParts, laneChecks as readParts } from "./trace.mjs"
 
 const root = fileURLToPath(new URL("../../", import.meta.url))
@@ -43,16 +42,17 @@ const backendInputs = [
   "tsconfig.json",
   "apps/backend/package.json",
   "apps/backend/tsconfig.json",
-  "apps/backend/vitest.config.ts",
   "apps/backend/src/test/setup-evlog.ts",
   "apps/backend/src/test/setup-openworkflow-runs.ts",
-  "apps/backend/src/test/global-setup-converter.ts",
   "apps/backend/migrations/**",
   "scripts/ci/contracts.json",
   "scripts/ci/service-pins.json",
-  // The global setup of the backend Vitest configs runs the `converter`
-  // prerequisite through prerequisites.mjs.
-  ...prerequisiteInputs(["converter"]),
+]
+// The lanes whose Vitest config prepares the converter in its global setup.
+// Each names the prerequisite `converter`. Each lane adds its own config.
+const converterInputs = [
+  ...backendInputs,
+  "apps/backend/src/test/global-setup-converter.ts",
 ]
 // The files that pin the tools and images of the native backend tests:
 // the prerequisite check (it compares the OpenCode version with the declared
@@ -120,14 +120,17 @@ const nativePrerequisites = [
   "ast-grep",
   "chat-sandbox-image",
   "contract-images",
+  "converter",
 ]
 // `portable`: the result does not depend on the OS or the CPU architecture,
 // so a result cache leaves them out of the key and a pass on a laptop counts
 // in CI (manifest.v1.schema.json). A lane is portable only when no file of it
 // starts Docker or runs a host tool other than git and Node: such a file
 // belongs to the contracts lane (the "not portable" group of
-// scripts/ci/contracts.json). `programs`: the host tools that the lane runs;
-// the key holds their versions.
+// scripts/ci/contracts.json), or it states the tool in `fileNeeds` (for
+// Docker: the program `container-platform` and the prerequisite `docker`).
+// `programs`: the host tools that the lane runs; the key holds their
+// versions.
 // `serial`: the files of the lane share one database, so its Vitest config
 // runs them in series (`fileParallelism: false`). The runner splits such a
 // lane into shards, each on its own database (runVitest). In series, the
@@ -138,7 +141,11 @@ const lanes = {
     directory: "apps/backend",
     runtime: "node",
     serial: true,
-    inputs: [...backendInputs, ...nativeInputs],
+    inputs: [
+      ...converterInputs,
+      ...nativeInputs,
+      "apps/backend/vitest.config.ts",
+    ],
     traceInputs: backendTraceInputs,
     env: backendEnv,
     prerequisites: nativePrerequisites,
@@ -153,7 +160,11 @@ const lanes = {
     directory: "apps/backend",
     runtime: "node",
     serial: true,
-    inputs: [...backendInputs, ...nativeInputs],
+    inputs: [
+      ...converterInputs,
+      ...nativeInputs,
+      "apps/backend/vitest.config.ts",
+    ],
     traceInputs: backendTraceInputs,
     env: [...backendEnv, { name: "DOCKER_DEFAULT_PLATFORM", mode: "value" }],
     prerequisites: nativePrerequisites,
@@ -184,7 +195,7 @@ const lanes = {
     runtime: "node",
     config: "vitest.upgrade.config.ts",
     match: /^src\/.*\.upgrade\.ts$/,
-    inputs: [...backendInputs, "apps/backend/vitest.upgrade.config.ts"],
+    inputs: [...converterInputs, "apps/backend/vitest.upgrade.config.ts"],
     traceInputs: backendTraceInputs,
     env: [...backendEnv, { name: "RELEASE_TREE", mode: "presence" }],
     prerequisites: [
@@ -192,6 +203,7 @@ const lanes = {
       "bun",
       "zoekt",
       "ast-grep",
+      "converter",
       "previous-release",
     ],
     portable: true,
@@ -304,16 +316,31 @@ const lanes = {
   },
 }
 
-// The host programs that one test file runs in addition to those of its lane.
-const filePrograms = {
+// The host programs and the prerequisites that one test file needs in
+// addition to those of its lane.
+const fileNeeds = {
   // The ingest skill scripts run ast-grep.
-  "apps/backend/src/domain/ingestion/apis-skill.test.ts": ["ast-grep"],
-  "apps/backend/src/domain/ingestion/dependencies-skill.test.ts": ["ast-grep"],
+  "apps/backend/src/domain/ingestion/apis-skill.test.ts": {
+    programs: ["ast-grep"],
+  },
+  "apps/backend/src/domain/ingestion/dependencies-skill.test.ts": {
+    programs: ["ast-grep"],
+  },
   // It starts a Bun child process.
   "apps/backend/src/openworkflow/workflows/repository-ingestion-v2.integration.test.ts":
-    ["bun"],
+    { programs: ["bun"] },
   // It runs the capture shell script with the host bash.
-  "packages/cli/test/memory/memory-capture-sh.test.ts": ["bash"],
+  "packages/cli/test/memory/memory-capture-sh.test.ts": { programs: ["bash"] },
+  // It starts the source tools of OrgBench with Docker Compose.
+  "packages/orgbench/src/source-tools.test.ts": {
+    programs: ["container-platform"],
+    prerequisites: ["docker"],
+  },
+  // It starts the records and tracker servers of OrgBench with Docker Compose.
+  "packages/orgbench/src/records-arm.test.ts": {
+    programs: ["container-platform"],
+    prerequisites: ["docker"],
+  },
 }
 
 const json = async (script, args) => {
@@ -369,14 +396,17 @@ export async function listVitest() {
         runtime,
         env,
         traceInputs,
-        prerequisites,
         stochastic,
         portable,
         ciOnly,
       } = lanes[lane]
+      const prerequisites = [
+        ...(lanes[lane].prerequisites ?? []),
+        ...(fileNeeds[file]?.prerequisites ?? []),
+      ]
       const programs = [
         ...(lanes[lane].programs ?? []),
-        ...(filePrograms[file] ?? []),
+        ...(fileNeeds[file]?.programs ?? []),
       ]
       // An expensive check states its intent in a file next to it.
       const intent = join(root, file.replace(/\.[cm]?[jt]sx?$/, ".intent.md"))
@@ -392,7 +422,7 @@ export async function listVitest() {
         runtime,
         ...(env && { env }),
         ...(traceInputs && { traceInputs }),
-        ...(prerequisites && { prerequisites }),
+        ...(prerequisites.length && { prerequisites }),
         ...(stochastic && { stochastic }),
         ...(portable && { portable }),
         ...(ciOnly && { ciOnly }),
@@ -632,7 +662,8 @@ async function shardDatabase(laneConfig, index, log) {
 }
 
 // Why a child process did not pass: its error, its signal or its exit code.
-const exitCause = (run) => run.error?.message ?? run.signal ?? `exit ${run.status}`
+const exitCause = (run) =>
+  run.error?.message ?? run.signal ?? `exit ${run.status}`
 
 const codesearchLanes = ["codesearch", "codesearch-bun"]
 

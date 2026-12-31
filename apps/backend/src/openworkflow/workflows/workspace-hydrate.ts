@@ -62,7 +62,10 @@ import {
   loadKnowledgeProjectionSource,
   reingestedRepositories,
 } from "../../models/workspace-export.js"
-import { listWorkspaceSourceRows } from "../../models/workspace-sources.js"
+import {
+  limitCountChanged,
+  listWorkspaceSourceRows,
+} from "../../models/workspace-sources.js"
 import { listGithubRepositoryRenames } from "../../models/workspace-write-jobs.js"
 import { reserveHydrateWrites } from "../../models/workspace-write-planning.js"
 import {
@@ -102,6 +105,9 @@ const workspaceHydrateInputSchema = z
     (input) => input.revision.workspaceId === input.workspaceId,
     "A bound hydrate input must contain its matching revision",
   )
+
+/** The repositories over the limit of the plan, and those back from it. */
+type SourceLimitEffect = { overLimit?: string[]; resumed?: string[] }
 
 async function enqueueLaggingIndex(input: {
   orgId: string
@@ -150,7 +156,7 @@ export function defineWorkspaceHydrateWorkflow() {
         maximumAttempts: 10,
       },
     },
-    async ({ input: queuedInput, step }) => {
+    async ({ input: queuedInput, step, run }) => {
       // OpenWorkflow validates enqueue, but persisted pre-upgrade runs reach the worker directly.
       const parsedInput = workspaceHydrateInputSchema.safeParse({
         orgId: queuedInput.orgId,
@@ -187,9 +193,9 @@ export function defineWorkspaceHydrateWorkflow() {
           // already hydrated it.
           //
           // The sandbox lock store is a generic lease here: a Postgres row with
-          // a 30-second expiry that the holder renews. The lesson "Durable
-          // repository indexing and admission" forbids cross-step leases for
-          // repository ingestion, where a lease would replace a step boundary
+          // a 30-second expiry that the holder renews. "Durable repository
+          // indexing and admission" (docs/ingestion.md) forbids cross-step leases
+          // for repository ingestion, where a lease would replace a step boundary
           // or a capacity queue. This lease does neither: each step stays
           // durable, and correctness does not depend on the lease (the commit
           // locks the Workspace row and checks its base). The lease only stops
@@ -228,8 +234,15 @@ export function defineWorkspaceHydrateWorkflow() {
         const orgSql = <T>(fn: () => Promise<T>) =>
           withOrgDbContext(input.orgId, fn)
         // The step keeps its first name; it also starts the issue backfills.
-        const enqueueBackfills = (gitUrls: readonly string[]) =>
-          step.run({ name: "enqueue-github-pr-backfills" }, async () => {
+        const enqueueBackfills = (
+          newLinks: readonly string[],
+          { overLimit = [], resumed = [] }: SourceLimitEffect,
+        ) => {
+          // A repository over the limit of the plan gets its backfill when a
+          // later projection gives its source a place.
+          const gitUrls = newLinks.filter((url) => !overLimit.includes(url))
+          if (!gitUrls.length) return
+          return step.run({ name: "enqueue-github-pr-backfills" }, async () => {
             const { enqueueGithubPrBackfills } =
               await import("./github-sync-pull-request.js")
             const { enqueueGithubIssueBackfills } =
@@ -237,11 +250,21 @@ export function defineWorkspaceHydrateWorkflow() {
             const links = {
               orgId: input.orgId,
               workspaceId: input.workspaceId,
-              gitUrls,
             }
-            await enqueueGithubPrBackfills(links)
-            await enqueueGithubIssueBackfills(links)
+            const first = gitUrls.filter((url) => !resumed.includes(url))
+            await enqueueGithubPrBackfills({ ...links, gitUrls: first })
+            await enqueueGithubIssueBackfills({ ...links, gitUrls: first })
+            // The webhooks of the time over the limit are gone, so an
+            // earlier backfill does not cover these.
+            const again = {
+              ...links,
+              gitUrls: gitUrls.filter((url) => resumed.includes(url)),
+              deliveryId: run.id,
+            }
+            await enqueueGithubPrBackfills(again)
+            await enqueueGithubIssueBackfills(again)
           })
+        }
         // A retry can end early after the projection wrote a source row
         // and before the enqueue was recorded. A later hydrate sees that
         // link as known, so this retry must start its backfill. This
@@ -257,9 +280,9 @@ export function defineWorkspaceHydrateWorkflow() {
           if (!links.length) return
           const projected = await step.run(
             { name: "project-workspace-sources" },
-            async () => null,
+            async (): Promise<SourceLimitEffect | null> => null,
           )
-          if (projected) await enqueueBackfills(links)
+          if (projected) await enqueueBackfills(links, projected)
         }
         let failingRevision: WorkspaceRevision | undefined = input.revision
         try {
@@ -750,6 +773,7 @@ export function defineWorkspaceHydrateWorkflow() {
           // Not `pending.postgres`: the commit above makes the revision
           // active, so a retry after a failed projection reads it as done.
           // `planning.needed` is memoized, so the retry projects again.
+          let limitEffect: SourceLimitEffect = {}
           if (planning.needed) {
             // Two steps: a retry of the follow-ups reuses the memoized
             // diff, because a second projection of the same revision finds
@@ -779,11 +803,14 @@ export function defineWorkspaceHydrateWorkflow() {
                 })
               },
             )
+            limitEffect = projected
             await step.run({ name: "enqueue-source-follow-ups" }, async () => {
-              const { formatFile } = await readTree()
+              const { files, formatFile } = await readTree()
               // Import at the admission boundary, like the other enqueue steps.
               const { enqueueSourceProjectionFollowUps } =
                 await import("../../domain/workspace-sources/enqueue.js")
+              const { enqueueGithubMirrorRepairs } =
+                await import("./github-mirror-repair.js")
               await enqueueSourceProjectionFollowUps({
                 orgId: input.orgId,
                 workspaceId: workspace.id,
@@ -793,13 +820,26 @@ export function defineWorkspaceHydrateWorkflow() {
                   readWorkspaceFormat(formatFile),
                 ),
               })
+              // After the projection: the repair reads the source rows.
+              await enqueueGithubMirrorRepairs({
+                orgId: input.orgId,
+                workspaceId: workspace.id,
+                files,
+              })
+              // A source that left can give its place to another one.
+              if (limitCountChanged(projected)) {
+                const { applySourceLimit } =
+                  await import("../../domain/workspace-sources/source-limit.js")
+                await applySourceLimit(input.orgId)
+              }
             })
           }
           // After the projection: a backfill stamps each file with the
           // source file of its repository, which it reads from the rows.
           // Only the memoized output controls it, so a retry still
           // enqueues.
-          if (newGithubLinks.length) await enqueueBackfills(newGithubLinks)
+          if (newGithubLinks.length)
+            await enqueueBackfills(newGithubLinks, limitEffect)
 
           if (pending.index) {
             await enqueueLaggingIndex({

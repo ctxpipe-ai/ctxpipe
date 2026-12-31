@@ -58,6 +58,7 @@ export function WorkspaceChat(props: {
         orgSlug={orgSlug}
         workspace={workspace}
         headerExtra={props.headerExtra}
+        onOpenPane={props.onOpenPane}
       />
     )
   }
@@ -70,6 +71,7 @@ export function WorkspaceChat(props: {
           workspace={workspace}
           conversationId={routeConversationId}
           headerExtra={props.headerExtra}
+          onOpenPane={props.onOpenPane}
         />
       }
     >
@@ -92,6 +94,7 @@ function WorkspaceComposeChat(props: {
   orgSlug: string
   workspace: Workspace
   headerExtra?: ReactNode
+  onOpenPane?: (pane: ParsedPane) => void
 }) {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
@@ -136,6 +139,7 @@ function WorkspaceComposeChat(props: {
       orgSlug={orgSlug}
       title="New conversation"
       headerExtra={props.headerExtra}
+      onOpenSettings={() => props.onOpenPane?.({ kind: "settings" })}
     >
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 py-10">
         <div
@@ -224,6 +228,7 @@ function WorkspaceChatResumeFallback(props: {
   workspace: Workspace
   conversationId: string
   headerExtra?: ReactNode
+  onOpenPane?: (pane: ParsedPane) => void
 }) {
   const queryClient = useQueryClient()
   const listTitle = conversationTitleFromList(
@@ -239,6 +244,7 @@ function WorkspaceChatResumeFallback(props: {
         listTitle ?? <SkeletonText className="w-40" boneClassName="w-full" />
       }
       headerExtra={props.headerExtra}
+      onOpenSettings={() => props.onOpenPane?.({ kind: "settings" })}
     >
       <ConversationThreadSkeleton />
     </WorkspaceChatChrome>
@@ -249,6 +255,7 @@ function ConversationNotFound(props: {
   workspace: Workspace
   orgSlug: string
   headerExtra?: ReactNode
+  onOpenPane?: (pane: ParsedPane) => void
 }) {
   const navigate = useNavigate()
   return (
@@ -256,6 +263,7 @@ function ConversationNotFound(props: {
       workspace={props.workspace}
       title="Conversation not found"
       headerExtra={props.headerExtra}
+      onOpenSettings={() => props.onOpenPane?.({ kind: "settings" })}
     >
       <div className="flex min-h-0 flex-1 items-center justify-center px-6 py-10">
         <div className="flex w-full max-w-sm flex-col items-start gap-related">
@@ -304,6 +312,7 @@ function WorkspaceChatResume(props: {
         orgSlug={orgSlug}
         workspace={workspace}
         headerExtra={props.headerExtra}
+        onOpenPane={props.onOpenPane}
       />
     )
   }

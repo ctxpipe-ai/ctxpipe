@@ -156,4 +156,4 @@ Layers:
 
 ## Lesson
 
-Do not install marketing `frontend-design` on product UI. Do not paste copyrighted book text into skills. See [lessons-learned.md](../../lessons-learned.md).
+Do not install marketing `frontend-design` on product UI. Do not paste copyrighted book text into skills. See the [product-ui skill](../../../../.agents/skills/product-ui/SKILL.md).

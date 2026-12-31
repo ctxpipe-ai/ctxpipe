@@ -35,8 +35,9 @@ personal data in the text can remain.
 <Callout type="warn" title="Thread messages are personal data">
   Thread messages are text from your customers, and they can hold personal
   data. Git keeps every version of a file, so a removed thread stays in the
-  history of the repository. Select labels that hold the threads your
-  Workspace needs, and keep the repository private.
+  history of the repository. Each member of your ctxpipe organization, and each
+  person who can read the Workspace repository, can read them. Select only
+  labels whose threads both groups may read, and keep the repository private.
 </Callout>
 
 ## Prerequisites
@@ -118,7 +119,9 @@ scope.
     ctxpipe opens one pull request for each Workspace. Each pull request adds
     `sources/plain/<name>.md`. The dialog shows **Merge the pull request** (or
     **Merge the pull requests**) with a link to each one. Review the selected
-    Help Centers and labels, and the repository audience, then merge.
+    Help Centers and labels, and
+    [who can read the mirrored content](/docs/connections#who-can-read-mirrored-content),
+    then merge.
 
     After each merge, the dialog shows **Pull request merged**. The source does
     not sync before the merge.

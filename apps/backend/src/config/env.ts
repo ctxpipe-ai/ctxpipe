@@ -20,8 +20,9 @@ function isEd25519PrivateKey(pem: string): boolean {
  * `AGENT_VAULT_SANDBOX_PROXY_HOST`: the host that sandboxes connect to for
  * Agent Vault's proxy, when it is not the host of `AGENT_VAULT_ADDR`. A DNS
  * host name or an IPv4 address: no scheme, no port, no path. A blank value
- * is unset. Hosted ctxpipe on AWS sets it to the name of the Agent Vault
- * endpoint in the sandbox VPC. Docker self-host leaves it unset.
+ * is unset. Hosted ctxpipe sets it to the name of the Agent Vault endpoint in
+ * the subnet of the agent tasks, and the AWS CDK package sets it to the Cloud
+ * Map name of Agent Vault. Docker self-host leaves it unset.
  */
 export const sandboxProxyHostSchema = z.preprocess(
   (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
@@ -54,6 +55,7 @@ const envSchema = z
       .min(32, "AUTH_SECRET must be at least 32 characters"),
     AUTH_BASE_URL: z.string().url().default("https://localhost:3000"),
     AUTH_ISSUER: z.string().min(1).optional(),
+    OPENAI_APPS_CHALLENGE: z.string().optional(),
     AUTH_ALLOWED_ORIGINS: z.string().optional(),
     /** Better Auth dashboard (`dash()`). Unset: the plugin is off and nothing is sent to dash.better-auth.com. */
     BETTER_AUTH_API_KEY: z.string().min(1).optional(),
@@ -157,6 +159,19 @@ const envSchema = z
     EARLY_ACCESS_INVITE_PUBLIC_KEYS: z.string().min(1).optional(),
 
     /**
+     * The billing service of the deployment (ADR-083,
+     * `src/domain/billing.ts`), both or neither. Unset: there is no Billing
+     * link, the plan endpoint answers 404, and no organization has a limit.
+     * Self-host leaves them unset.
+     */
+    BILLING_URL: z.string().url().optional(),
+    BILLING_SECRET: z
+      .string()
+      // Code points: `length` counts some characters twice.
+      .regex(/^.{32,}$/su, "BILLING_SECRET must be at least 32 characters")
+      .optional(),
+
+    /**
      * The ClickHouse server of the knowledge content (ADR-066), as
      * `http[s]://user:password@host:8123/database`. URL-encode special
      * characters in the password. Required for self-host. Optional here until
@@ -224,6 +239,14 @@ const envSchema = z
     {
       message: "Set both GITHUB_WEB_URL and GITHUB_REDIRECT_URI, or neither",
       path: ["GITHUB_REDIRECT_URI"],
+    },
+  )
+  .refine(
+    (env) =>
+      (env.BILLING_URL === undefined) === (env.BILLING_SECRET === undefined),
+    {
+      message: "Set both BILLING_URL and BILLING_SECRET, or neither",
+      path: ["BILLING_SECRET"],
     },
   )
   .superRefine((env, ctx) => {

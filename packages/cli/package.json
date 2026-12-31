@@ -1,6 +1,6 @@
 {
   "name": "ctxpipe",
-  "version": "0.5.2",
+  "version": "1.0.0",
   "description": "Search Workspace knowledge and code, read sources and connect agents to ctxpipe.",
   "homepage": "https://ctxpipe.ai",
   "bugs": {
@@ -78,7 +78,7 @@
   "devDependencies": {
     "@types/node": "^26.0.0",
     "@types/proper-lockfile": "^4.1.4",
-    "aws-cdk-lib": "^2.260.0",
+    "aws-cdk-lib": "^2.278.0",
     "constructs": "^10.6.0",
     "msw": "^3.0.7",
     "typescript": "^6.0.3",

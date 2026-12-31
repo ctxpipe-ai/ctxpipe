@@ -20,6 +20,7 @@ import {
   users,
 } from "../db/schema/auth.js"
 import { invitationEmailDays } from "../db/schema/invitation_email_days.js"
+import { asOwner } from "../test/as-owner.js"
 import { type FakeSmtp, startFakeSmtp } from "../test/fake-smtp.js"
 import { getAuth, resetBetterAuthForTests } from "./config.js"
 import {
@@ -174,6 +175,42 @@ describe("the daily limit of invitation emails (Postgres, SMTP)", () => {
     expect(await expiry()).toEqual(before)
     await expectRefused(await invite(org, "other@example.com"))
     expect(smtp.mails).toHaveLength(2)
+    // The audit log has one event for each request, also for a refused one.
+    expect(
+      await asOwner(
+        `SELECT outcome FROM public.audit_events WHERE organization_id = '${org}' AND action = 'invitation.send' ORDER BY occurred_at`,
+      ),
+    ).toEqual(
+      ["success", "success", "failure", "failure"].map((outcome) => ({
+        outcome,
+      })),
+    )
+  })
+
+  it("records an invitation whose sender signs out while the email goes out", async () => {
+    const org = await newOrg()
+    useDeployment("pr-1")
+    const signedIn = await post("/sign-in/email", {
+      email: owner.email,
+      password: "integration-seed-password",
+    })
+    expect(signedIn.status).toBe(200)
+    const cookie = signedIn.headers
+      .getSetCookie()
+      .map((part) => part.split(";")[0])
+      .join("; ")
+    let signOut: number | undefined
+    smtp.beforeConfirm = async () => {
+      signOut = (await post("/sign-out", {}, cookie)).status
+    }
+    const invited = await invite(org, "late@example.com", false, cookie)
+    smtp.beforeConfirm = undefined
+    expect([invited.status, signOut]).toEqual([200, 200])
+    expect(
+      await asOwner(
+        `SELECT outcome, actor_id FROM public.audit_events WHERE organization_id = '${org}' AND action = 'invitation.send'`,
+      ),
+    ).toEqual([{ outcome: "success", actor_id: owner.userId }])
   })
 
   it("counts a resend of a bearer session", async () => {
@@ -327,6 +364,13 @@ describe("the daily limit of invitation emails (Postgres, SMTP)", () => {
     vi.stubEnv("SMTP_CONNECTION_URL", `smtp://127.0.0.1:${smtp.port}`)
     useDeployment("production")
     expect((await invite(org, "last@example.com")).status).toBe(200)
+
+    // The refused request is an event, and not in the log of the organization.
+    expect(
+      await asOwner(
+        `SELECT outcome, organization_id FROM public.audit_events WHERE actor_id = '${outsider.userId}' AND action = 'invitation.send'`,
+      ),
+    ).toEqual([{ outcome: "failure", organization_id: null }])
   })
 
   it("counts an invitation that was canceled, and its new one", async () => {

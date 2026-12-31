@@ -11,11 +11,12 @@ import {
  * The linked items of a unit (ADR-051 section 12, CTX-1907): the units that
  * it links to and that link to it, as refs with a title and a relation. A
  * search hit and a read unit list them, so the agent can follow the trail
- * with no other tool. A result never holds the text of a linked item.
+ * with no other tool.
  */
 
 /** One unit that a unit links to, or that links to it. */
 export type LinkedItem = {
+  docKey: string
   path: string
   title: string | null
   /** A short phrase: `closed by`, `links to`, `linked from`, `part of`, … */
@@ -28,6 +29,20 @@ export type LinkedItem = {
   confidence: number
   /** Relevance to the query of a search, higher first. 0 in a read. */
   relevance: number
+  /** True when the item states the link, false when the unit states it. */
+  statedByItem: boolean
+  /** How the file that states the link names the other one (`targets` of the relation). */
+  targets: string[]
+  /** The chunk of that file that states the link. */
+  statedIn: number
+  /**
+   * The state of a GitHub item. `not merged`: a pull request that is open, or
+   * closed without a merge. The relations do not say which one, and they do
+   * not have the state of an issue: a caller that knows it sets it.
+   */
+  state?: "merged" | "not merged" | "open" | "closed"
+  /** The sentence that makes the link (`withReasons`). */
+  reason?: string
 }
 
 /** The key of a path in a Workspace, for a set or a map. */
@@ -53,13 +68,14 @@ export function linkedItemsByDocument(
     "HAS_LABEL",
   ])
   const byDocument = new Map<string, Map<string, LinkedItem>>()
-  for (const { direction, workspaceId, relation, neighbor } of relations) {
+  for (const link of relations) {
+    const { direction, workspaceId, relation, neighbor } = link
     if (notLinked.has(relation.predicate)) continue
     if (neighbor.status !== "active" || !neighbor.path) continue
     const own = direction === "out" ? relation.srcDoc : relation.dstDoc
     if (neighbor.docKey === own) continue
     const key = documentId({ workspaceId, docKey: own })
-    const item = linkedItem(direction, relation, neighbor, kindOf(key))
+    const item = linkedItem(link, kindOf(key))
     const items = byDocument.get(key) ?? new Map<string, LinkedItem>()
     const seen = items.get(neighbor.docKey)
     if (
@@ -68,6 +84,11 @@ export function linkedItemsByDocument(
       (item.group === seen.group && item.confidence > seen.confidence)
     )
       items.set(neighbor.docKey, item)
+    // A file can name another one by its path and by a key.
+    if (seen && seen.statedByItem === item.statedByItem)
+      seen.targets = item.targets = [
+        ...new Set([...seen.targets, ...item.targets]),
+      ]
     byDocument.set(key, items)
   }
   return new Map(
@@ -76,16 +97,25 @@ export function linkedItemsByDocument(
 }
 
 function linkedItem(
-  direction: "out" | "in",
-  relation: FrontierRelation["relation"],
-  neighbor: FrontierRelation["neighbor"],
+  { direction, relation, neighbor, targets }: FrontierRelation,
   ownKind: string | null | undefined,
 ): LinkedItem {
   const base = {
+    docKey: neighbor.docKey,
     path: neighbor.path,
     title: neighbor.title || null,
     confidence: relation.confidence,
     relevance: 0,
+    statedByItem: direction === "in",
+    targets: [...targets],
+    statedIn: relation.srcChunk,
+    // The source type of a pull request that did not merge is `open-pr`,
+    // also after its close.
+    ...(neighbor.sourceType === "merged-pr"
+      ? { state: "merged" as const }
+      : neighbor.sourceType === "open-pr"
+        ? { state: "not merged" as const }
+        : {}),
   }
   if (relation.predicate !== "LINKS_TO")
     // A read takes only the `LINKS_TO` in-relations, so this is an

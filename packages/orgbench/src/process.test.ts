@@ -81,7 +81,7 @@ const transcriptOf = (
 const processFacts = (dir: string) =>
   JSON.parse(
     python(
-      "import record; from pathlib import Path; print(json.dumps(record.process_facts(record.transcript(Path(sys.argv[2]) / 'claude-code.txt')[4], Path(sys.argv[2]))))",
+      "import record; from pathlib import Path; print(json.dumps(record.process_facts(record.transcript(Path(sys.argv[2]) / 'claude-code.txt')[3], Path(sys.argv[2]))))",
       dir,
     ),
   )
@@ -116,7 +116,7 @@ describe("the process metrics", () => {
     const dir = mkdtempSync(join(tmpdir(), "orgbench-transcript-"))
     writeFileSync(join(dir, "claude-code.txt"), transcriptOf(searchCalls))
     const empty = python(
-      "import record; from pathlib import Path; print(record.transcript(Path(sys.argv[2]))[6])",
+      "import record; from pathlib import Path; print(record.transcript(Path(sys.argv[2]))[5])",
       join(dir, "claude-code.txt"),
     )
     expect(Number(empty)).toBe(3)

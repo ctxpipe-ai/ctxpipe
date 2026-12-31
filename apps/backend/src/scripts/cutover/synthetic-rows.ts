@@ -227,6 +227,12 @@ export async function fillSyntheticRows(
       }
       table.columns.push(column)
     }
+    // Each synthetic group has one primary and up to nine other users.
+    // Leave enough users for the primaries even when all tables default to the same size.
+    const links = tables.get("public.account_links")
+    const userCount = tables.get("public.users")?.rows ?? 0
+    if (links)
+      links.rows = Math.min(links.rows, userCount - Math.ceil(userCount / 10))
     const results: FillResult[] = []
     for (const table of tables.values()) {
       const result: FillResult = { table: table.name, rows: 0 }
@@ -248,7 +254,16 @@ export async function fillSyntheticRows(
           )
         }
         const values = list
-          .map((column) => value(column, "g", tables, pad))
+          .map((column) => {
+            // Users 1, 11, 21, ... are the primaries. The remaining users each link once.
+            if (table === links) {
+              if (column.name === "primary_user_id")
+                return value(column, "(1 + (g - 1) / 9 * 10)", tables, pad)
+              if (column.name === "user_id")
+                return value(column, "(g + 1 + (g - 1) / 9)", tables, pad)
+            }
+            return value(column, "g", tables, pad)
+          })
           .join(", ")
         const overriding = list.some((column) => column.identity)
           ? " OVERRIDING SYSTEM VALUE"

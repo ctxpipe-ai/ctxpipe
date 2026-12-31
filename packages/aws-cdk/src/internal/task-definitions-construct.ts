@@ -12,7 +12,6 @@ import type {
   TaskDefinitionsConstructProps,
   TaskDefinitionsResources,
 } from "./contracts"
-import { addSandboxHostClient } from "./sandbox-host-construct"
 
 function otelExportEnvironment(
   endpoint: string,
@@ -170,13 +169,10 @@ export class TaskDefinitionsConstruct extends Construct {
       }),
     )
 
-    // Pulled by the sandbox host's daemon on first chat; same release tag.
-    const chatSandboxImage = `ghcr.io/ctxpipe-ai/chat-sandbox:${props.defaultImageTag}`
-    const backendImage = ecs.ContainerImage.fromRegistry(
-      `ghcr.io/ctxpipe-ai/backend:${props.defaultImageTag}`,
-    )
-    const backendContainer = backendTask.addContainer("backend", {
-      image: backendImage,
+    backendTask.addContainer("backend", {
+      image: ecs.ContainerImage.fromRegistry(
+        `ghcr.io/ctxpipe-ai/backend:${props.defaultImageTag}`,
+      ),
       environment: {
         NODE_ENV: "production",
         PORT: "3000",
@@ -184,7 +180,6 @@ export class TaskDefinitionsConstruct extends Construct {
         AUTH_ALLOWED_ORIGINS: appUrl,
         UI_PROXY_URL: "http://ui.ctxpipe.local:3002",
         CODESEARCH_URL: "http://codesearch.ctxpipe.local:3001",
-        SANDBOX_CHAT_IMAGE: chatSandboxImage,
         EMAIL_TRANSPORT: "ses",
         EMAIL_FROM_ADDRESS: props.email.fromAddress,
         // Only the backend makes the install links of the GitHub App.
@@ -224,11 +219,10 @@ export class TaskDefinitionsConstruct extends Construct {
       logging: ecs.LogDrivers.awsLogs({ streamPrefix: "ctxpipe-backend" }),
     })
 
-    const workerImage = ecs.ContainerImage.fromRegistry(
-      `ghcr.io/ctxpipe-ai/worker:${props.defaultImageTag}`,
-    )
-    const workerContainer = workerTask.addContainer("worker", {
-      image: workerImage,
+    workerTask.addContainer("worker", {
+      image: ecs.ContainerImage.fromRegistry(
+        `ghcr.io/ctxpipe-ai/worker:${props.defaultImageTag}`,
+      ),
       environment: {
         NODE_ENV: "production",
         AUTH_BASE_URL: appUrl,
@@ -241,7 +235,6 @@ export class TaskDefinitionsConstruct extends Construct {
         CODESEARCH_INDEXER_CONCURRENCY: String(
           props.sizeProfile.concurrency.codesearchIndexerConcurrency,
         ),
-        SANDBOX_CHAT_IMAGE: chatSandboxImage,
         ...modelContainerConfig.environment,
         ...otelExportEnvironment(
           otelEndpoint,
@@ -277,21 +270,6 @@ export class TaskDefinitionsConstruct extends Construct {
       // worker after 25 seconds.
       stopTimeout: Duration.seconds(30),
     })
-    if (props.sandboxHost) {
-      addSandboxHostClient(
-        backendTask,
-        backendContainer,
-        backendImage,
-        props.sandboxHost,
-      )
-      addSandboxHostClient(
-        workerTask,
-        workerContainer,
-        workerImage,
-        props.sandboxHost,
-      )
-    }
-
     uiTask.addContainer("ui", {
       image: ecs.ContainerImage.fromRegistry(
         `ghcr.io/ctxpipe-ai/ui:${props.defaultImageTag}`,

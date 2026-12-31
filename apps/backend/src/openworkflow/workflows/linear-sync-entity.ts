@@ -17,6 +17,7 @@ import {
 import { parseLinearConfigYamlContent } from "../../services/linear/config-yaml.js"
 import { captureLinearIncrementalContent } from "../../services/linear/sync.js"
 import { defineWorkflow } from "../defineObservedWorkflow.js"
+import { waitWhileIngestionPaused } from "../ingestion-pause.js"
 import { workspaceConnectorMirror } from "./workspace-connector-mirror.js"
 
 const LinearSyncEntityInputSchema = z.object({
@@ -47,6 +48,7 @@ export const linearSyncEntity = defineWorkflow(
     schema: LinearSyncEntityInputSchema,
   },
   async ({ input, step, run }) => {
+    await waitWhileIngestionPaused(step, input.orgId)
     const env = parseEnv(process.env as Record<string, string | undefined>)
     const context = await step.run(
       { name: "load-linear-entity-context" },

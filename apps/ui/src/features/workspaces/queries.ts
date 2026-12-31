@@ -232,12 +232,15 @@ async function prepareWorkspaceChat(
     },
   )
   if (!res.ok) {
-    // The server explains refusals people can act on (e.g. at capacity).
+    // The server explains refusals people can act on: at capacity, or no
+    // GitHub connection.
     const body = (await res.json().catch(() => null)) as {
       error?: unknown
+      code?: unknown
     } | null
     throw new Error(
-      res.status === 429 && typeof body?.error === "string"
+      (res.status === 429 || body?.code === "github_connection_required") &&
+        typeof body?.error === "string"
         ? body.error
         : "Failed to prepare workspace chat",
     )
@@ -786,7 +789,10 @@ export function applyConversationFileWriteSnapshot(
   })
 }
 
-/** A finished chat turn can change files: reload what the panes show. */
+/**
+ * A finished chat turn can change files, and it moves to a new branch after the
+ * merge of its pull request: reload what the panes and publish buttons show.
+ */
 export function refreshConversationAfterTurn(
   client: QueryClient,
   orgSlug: string,
@@ -798,6 +804,7 @@ export function refreshConversationAfterTurn(
       workspaceKeys.conversationGitStatus(orgSlug, conversationId),
       workspaceKeys.conversationTurnChanges(orgSlug, conversationId),
       workspaceKeys.conversationGitDiffs(orgSlug, conversationId),
+      workspaceKeys.conversationPullRequest(orgSlug, conversationId),
     ].map(async (queryKey) => {
       // A read with no data that waits for its next retry (a 409 while the
       // turn ran) keeps that wait on an invalidate. Cancel it, then read.

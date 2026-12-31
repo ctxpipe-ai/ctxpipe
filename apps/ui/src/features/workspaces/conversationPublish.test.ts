@@ -11,7 +11,6 @@ import {
   conversationGithubTreeHref,
   conversationPublishErrorMessage,
   conversationPullRequestAction,
-  conversationPullRequestVisible,
 } from "./conversationPublish"
 
 describe("conversation publish helpers", () => {
@@ -27,12 +26,6 @@ describe("conversation publish helpers", () => {
     expect(conversationBranchShortName("ctxpipe/chat/conv_1/1")).toBe("chat/1")
     expect(conversationBranchShortName("ctxpipe/chat/conv_1/2")).toBe("chat/2")
     expect(conversationBranchShortName("main")).toBe("main")
-  })
-
-  it("shows Create PR after merge and Show PR while open", () => {
-    expect(conversationPullRequestAction("open")).toBe("show")
-    expect(conversationPullRequestAction("merged")).toBe("create")
-    expect(conversationPullRequestAction(null)).toBe("create")
   })
 
   it("shows Commit+Push when the sandbox has changes GitHub lacks", () => {
@@ -104,18 +97,6 @@ describe("conversation publish helpers", () => {
         published: false,
       }),
     ).toBe(false)
-    expect(conversationPullRequestVisible(null, "create")).toBe(false)
-    expect(conversationPullRequestVisible(null, "show")).toBe(true)
-    expect(
-      conversationPullRequestVisible(
-        {
-          dirty: false,
-          differsFromDefault: false,
-          unpushed: false,
-        },
-        "create",
-      ),
-    ).toBe(false)
   })
 
   it("blocks publishing a stale conversation branch", () => {
@@ -136,6 +117,60 @@ describe("conversation publish helpers", () => {
         "ctxpipe/chat/conv_1/1",
       ),
     ).toBe("https://github.com/acme/docs/tree/ctxpipe/chat/conv_1/1")
+  })
+})
+
+describe("conversationPullRequestAction", () => {
+  const pushed = {
+    branch: "ctxpipe/chat/conv_1/1",
+    dirty: false,
+    differsFromDefault: true,
+    unpushed: false,
+    published: true,
+    ahead: 1,
+  }
+  const pullOf = (prState: "open" | "closed" | "merged") => ({
+    branch: "ctxpipe/chat/conv_1/1",
+    prState,
+  })
+
+  it("follows the pull request of the branch", () => {
+    const action = (pull: ReturnType<typeof pullOf> | null) =>
+      conversationPullRequestAction({ status: pushed, pull })
+    expect(action(null)).toBe("create")
+    expect(action(pullOf("open"))).toBe("show")
+    expect(action(pullOf("closed"))).toBe("create")
+    // The server refuses a second pull request from a merged branch.
+    expect(action(pullOf("merged"))).toBeNull()
+  })
+
+  it("ignores the pull request of an earlier branch", () => {
+    const status = { ...pushed, branch: "ctxpipe/chat/conv_1/2" }
+    for (const prState of ["open", "merged"] as const)
+      expect(
+        conversationPullRequestAction({ status, pull: pullOf(prState) }),
+      ).toBe("create")
+  })
+
+  it("has no button until the state of the pull request is known", () => {
+    expect(
+      conversationPullRequestAction({ status: pushed, pull: undefined }),
+    ).toBeNull()
+  })
+
+  it("needs commits for a new pull request", () => {
+    const status = { ...pushed, published: false, ahead: 0 }
+    expect(conversationPullRequestAction({ status, pull: null })).toBeNull()
+    expect(
+      conversationPullRequestAction({ status, pull: pullOf("open") }),
+    ).toBe("show")
+  })
+
+  it("uses the pushed branch without a running sandbox", () => {
+    const action = (published: boolean) =>
+      conversationPullRequestAction({ status: null, pull: null, published })
+    expect(action(true)).toBe("create")
+    expect(action(false)).toBeNull()
   })
 })
 
@@ -192,9 +227,8 @@ describe("conversationCtaPlan", () => {
       name: "none shows nothing",
       input: {
         syncVisible: false,
-        createPrVisible: false,
+        pullRequest: null,
         createPrPending: false,
-        prExists: false,
       },
       want: { sync: null, pullRequest: null },
     },
@@ -202,9 +236,8 @@ describe("conversationCtaPlan", () => {
       name: "dirty shows only Sync",
       input: {
         syncVisible: true,
-        createPrVisible: true,
+        pullRequest: "create",
         createPrPending: false,
-        prExists: false,
       },
       want: { sync: "cta", pullRequest: null },
     },
@@ -212,9 +245,8 @@ describe("conversationCtaPlan", () => {
       name: "clean and ahead shows Create PR",
       input: {
         syncVisible: false,
-        createPrVisible: true,
+        pullRequest: "create",
         createPrPending: false,
-        prExists: false,
       },
       want: { sync: null, pullRequest: "create" },
     },
@@ -222,9 +254,8 @@ describe("conversationCtaPlan", () => {
       name: "a running Create PR is the only CTA and Sync is subtle",
       input: {
         syncVisible: true,
-        createPrVisible: true,
+        pullRequest: "create",
         createPrPending: true,
-        prExists: false,
       },
       want: { sync: "subtle", pullRequest: "create" },
     },
@@ -232,9 +263,8 @@ describe("conversationCtaPlan", () => {
       name: "a PR shows Show PR as the CTA",
       input: {
         syncVisible: false,
-        createPrVisible: false,
+        pullRequest: "show",
         createPrPending: false,
-        prExists: true,
       },
       want: { sync: null, pullRequest: "show" },
     },
@@ -242,9 +272,8 @@ describe("conversationCtaPlan", () => {
       name: "a PR and dirty show Sync as the CTA and a subtle Show PR",
       input: {
         syncVisible: true,
-        createPrVisible: false,
+        pullRequest: "show",
         createPrPending: false,
-        prExists: true,
       },
       want: { sync: "cta", pullRequest: "show" },
     },

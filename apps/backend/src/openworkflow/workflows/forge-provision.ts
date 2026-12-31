@@ -9,6 +9,7 @@ import { z } from "zod"
 
 import { parseEnv } from "../../config/env.js"
 import { withOrgDbContext } from "../../db/client.js"
+import { decryptForgeSecret } from "../../lib/connection-config.js"
 import {
   buildForgeAppManifestYml,
   forgeAppIdToAri,
@@ -362,6 +363,30 @@ function runProvisionCli(
   }
 }
 
+/**
+ * The Forge API token, when the connection still has the site and the operator
+ * of this run. A later provision request can replace all three between two
+ * steps. Its token must not act for this run, so the result is then null.
+ */
+async function loadForgeApiToken(run: {
+  orgId: string
+  connectionId: string
+  confluenceSiteHost: string | null
+  forgeOperatorEmail: string | null
+}): Promise<string | null> {
+  const row = await getForgeInstallationByConnectionId(
+    run.orgId,
+    run.connectionId,
+  )
+  if (
+    !row?.forgeScopedApiToken ||
+    row.confluenceSiteHost !== run.confluenceSiteHost ||
+    row.forgeOperatorEmail !== run.forgeOperatorEmail
+  )
+    return null
+  return decryptForgeSecret(row.forgeScopedApiToken, parseEnv(process.env))
+}
+
 export const forgeProvision = defineWorkflow(
   { name: "forge-provision", schema: inputSchema },
   async ({ input, step }) => {
@@ -378,48 +403,61 @@ export const forgeProvision = defineWorkflow(
       dryRun,
     })
 
-    const loaded = await step.run({ name: "load-connection" }, async () => {
-      return withOrgDbContext(input.orgId, async (db) => {
-        const row = await getForgeInstallationByConnectionId(
-          input.orgId,
-          input.connectionId,
-          db,
-        )
-        if (!row) {
-          log.error({
-            step: "forge-provision.load-connection",
+    // The result of a step is stored, so it holds no secret. The steps that
+    // need the API token read it from the connection.
+    const loaded = await step.run(
+      { name: "load-forge-connection" },
+      async () => {
+        return withOrgDbContext(input.orgId, async (db) => {
+          const row = await getForgeInstallationByConnectionId(
+            input.orgId,
+            input.connectionId,
+            db,
+          )
+          if (!row) {
+            log.error({
+              step: "forge-provision.load-forge-connection",
+              message:
+                "Unknown forge connection row — provisioning cannot continue for this connectionId",
+              orgId: input.orgId,
+              connectionId: input.connectionId,
+              runLabel,
+            })
+            throw new Error("Unknown forge connection for org")
+          }
+          const remote = publicApiOrigin()
+          log.info({
+            step: "forge-provision.load-forge-connection",
             message:
-              "Unknown forge connection row — provisioning cannot continue for this connectionId",
+              "Loaded forge connection row; resolved manifest Remote base URL",
             orgId: input.orgId,
+            orgSlug: input.orgSlug,
             connectionId: input.connectionId,
+            forgeAppId: row.appId,
+            manifestRemoteOrigin: remote,
+            confluenceSiteHostStored: row.confluenceSiteHost,
             runLabel,
           })
-          throw new Error("Unknown forge connection for org")
-        }
-        const remote = publicApiOrigin()
-        log.info({
-          step: "forge-provision.load-connection",
-          message:
-            "Loaded forge connection row; resolved manifest Remote base URL",
-          orgId: input.orgId,
-          orgSlug: input.orgSlug,
-          connectionId: input.connectionId,
-          forgeAppId: row.appId,
-          manifestRemoteOrigin: remote,
-          confluenceSiteHostStored: row.confluenceSiteHost,
-          runLabel,
+          return {
+            row: {
+              appId: row.appId,
+              installationId: row.installationId,
+              confluenceSiteHost: row.confluenceSiteHost,
+              forgeOperatorEmail: row.forgeOperatorEmail,
+              hasForgeApiToken: Boolean(row.forgeScopedApiToken),
+            },
+            remote,
+          }
         })
-        return { row, remote }
-      })
-    })
+      },
+    )
 
     const { row, remote } = loaded
     const site = (row.confluenceSiteHost ?? "")
       .replace(/^https?:\/\//, "")
       .replace(/\/$/, "")
-    const token = row.forgeScopedApiToken
     const operatorEmail = (row.forgeOperatorEmail ?? "").trim()
-    if (!site || !token) {
+    if (!site || !row.hasForgeApiToken) {
       log.error({
         step: "forge-provision.validate-config",
         message:
@@ -427,7 +465,7 @@ export const forgeProvision = defineWorkflow(
         orgId: input.orgId,
         connectionId: input.connectionId,
         hasConfluenceSiteHost: Boolean(site),
-        hasForgeScopedToken: Boolean(token),
+        hasForgeScopedToken: row.hasForgeApiToken,
         runLabel,
       })
       await patchForgeConnectionTypedConfig(input.orgId, input.connectionId, {
@@ -484,6 +522,7 @@ export const forgeProvision = defineWorkflow(
       { name: "ensure-forge-developer-space" },
       async (): Promise<
         | { status: "skip" }
+        | { status: "superseded" }
         | { status: "ok"; developerSpaceId: string }
         | {
             status: "failed"
@@ -494,10 +533,12 @@ export const forgeProvision = defineWorkflow(
         if (existingAppId.length > 0 || dryRun) {
           return { status: "skip" }
         }
+        const apiToken = await loadForgeApiToken({ ...input, ...row })
+        if (!apiToken) return { status: "superseded" }
         try {
           const developerSpaceId = await ensureCtxpipeForgeDeveloperSpaceId({
             operatorEmail,
-            apiToken: token as string,
+            apiToken,
           })
           log.info({
             step: "forge-provision.ensure-developer-space",
@@ -535,6 +576,19 @@ export const forgeProvision = defineWorkflow(
         }
       },
     )
+
+    // The later request has its own run, which sets the provision status.
+    const superseded = () => {
+      log.info({
+        step: "forge-provision.superseded",
+        message:
+          "The connection has the site or the operator of a later provision request — this run stops",
+        connectionId: input.connectionId,
+        runLabel,
+      })
+      return { ok: false as const, code: "superseded" as const }
+    }
+    if (ensureDevSpaceResult.status === "superseded") return superseded()
 
     if (ensureDevSpaceResult.status === "failed") {
       const message = userMessageForProvisionError(ensureDevSpaceResult.code)
@@ -591,6 +645,11 @@ export const forgeProvision = defineWorkflow(
     })
 
     const result = await step.run({ name: "forge-cli" }, async () => {
+      const apiToken = await loadForgeApiToken({ ...input, ...row })
+      if (!apiToken) {
+        rmSync(workdir, { recursive: true, force: true })
+        return null
+      }
       const appSlug =
         // oxlint-disable-next-line no-constant-binary-expression -- the fallback is kept as is
         `ctxp-${input.connectionId.replace(/[^a-zA-Z0-9-]/g, "").slice(0, 40)}` ||
@@ -609,7 +668,7 @@ export const forgeProvision = defineWorkflow(
       })
       const cliStartedAt = Date.now()
       const cliEnv = {
-        FORGE_API_TOKEN: token,
+        FORGE_API_TOKEN: apiToken,
         CONFLUENCE_SITE: site,
         FORGE_APP_NAME: appSlug,
         EXISTING_APP_ID: row.appId ?? "",
@@ -656,6 +715,8 @@ export const forgeProvision = defineWorkflow(
       return { exit: r.exit, out: r.out, elapsedMs }
     })
 
+    if (!result) return superseded()
+
     if (result.exit === 0) {
       await step.run({ name: "mark-success" }, async () => {
         await patchForgeConnectionTypedConfig(input.orgId, input.connectionId, {
@@ -693,8 +754,6 @@ export const forgeProvision = defineWorkflow(
       provisionErrorCode: code,
       userMessage: message,
       forgeOperatorEmail: operatorEmail,
-      forgeScopedApiTokenLengthChars:
-        typeof token === "string" ? token.length : 0,
       cliExitCode: result.exit,
       cliElapsedMs: result.elapsedMs,
       stderrPreview: result.out.slice(0, STDERR_LOG_PREVIEW_CHARS),

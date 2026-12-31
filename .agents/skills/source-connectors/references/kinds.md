@@ -16,11 +16,11 @@ Operator (or hosted ctxpipe) owns one OAuth app for Linear/Notion. PagerDuty fol
 
 Linear: teams/projects/documents/initiatives + descendants under `linear/` as flat `…/<slug>--<id>.md` files. GitHub PRs/commits stay reference-only. File uploads and explicit embedded media follow [the shared asset contract](assets.md); link-only attachment records remain links.
 
-Notion: pages as Markdown; databases as `index.md` + `table.csv` + `rows/<row>/index.md` (lesson: Notion database mirror contract). Incremental sync remirrors the affected top-level scoped resource.
+Notion: pages as Markdown; databases as `index.md` + `table.csv` + `rows/<row>/index.md` ([connector rules](../../../../apps/backend/docs/connectors.md): Notion database mirror contract). Incremental sync remirrors the affected top-level scoped resource.
 
 PagerDuty (ADR-034): selected services in `pagerduty/config.yaml`; one Markdown file per in-scope incident. v3 webhook HMAC is verified then bound to the one connection whose stored secret matches.
 
-Buildkite (ADR-057) is the first connector that starts on Workspace sources (ADR-050): scope in a source file `sources/buildkite/<name>.md`, no `<slug>/config.yaml`, no sync repository on the connection. It is the anchor for a new token-auth scoped mirror.
+Buildkite (ADR-057) is the first connector that starts on Workspace sources (ADR-050): scope in a source file `sources/buildkite/<name>.md`, no `<slug>/config.yaml`, no sync repository on the connection. It is the anchor for a new token-auth scoped mirror. Its adapter gives the read of one pipeline to `syncSourceItems` (`domain/workspace-sources/sync-items.ts`), as the Plain and PagerDuty adapters do. A new provider is one entry in `PROVIDER_SCOPES` (`domain/workspace-sources/sources-file.ts`).
 
 Plain (ADR-059) uses Workspace sources (ADR-050): scope in `sources/plain/<name>.md`, with no `<slug>/config.yaml` or sync repository on the connection. This scoped mirror uses a pasted GraphQL API key. ctxpipe checks its permissions at connect and creates a webhook target with a write-only token header. Plain signs with one secret for the whole workspace.
 

@@ -11,7 +11,10 @@ beforeEach(() => {
   vi.stubEnv("MODEL_PROVIDER", "openai-like")
   vi.stubEnv("MODEL_PROVIDER_API_KEY", "fixture-only")
   vi.stubEnv("MODEL_PROVIDER_URL", "https://commit-subject.test/v1")
-  vi.stubEnv("MODEL_FAST_NAME", "arbitrary-large-tier-model")
+  vi.stubEnv(
+    "MODEL_FAST_NAME",
+    "arbitrary-large-tier-model?reasoning.effort=high",
+  )
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
 })
 afterEach(() => {
@@ -41,7 +44,7 @@ function subjectResponse(content: string) {
   })
 }
 
-it("uses the fixed small model with a non-streaming filename-only request", async () => {
+it("uses the fast tier of the provider, at low effort, with a non-streaming filename-only request", async () => {
   const requests: Record<string, unknown>[] = []
   server.use(
     http.post(completions, async ({ request }) => {
@@ -52,8 +55,10 @@ it("uses the fixed small model with a non-streaming filename-only request", asyn
   const subject = await generateCommitSubject(input)
   expect(requests).toHaveLength(1)
   expect(requests[0]).toMatchObject({
-    model: "anthropic/claude-haiku-4-5",
+    model: "arbitrary-large-tier-model",
     stream: false,
+    // A reasoning model of the tier must answer inside the deadline.
+    reasoning_effort: "low",
   })
   expect(JSON.stringify(requests[0]?.messages)).toContain(
     "Changed files (names only): knowledge/reviewed.md",

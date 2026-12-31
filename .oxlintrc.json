@@ -278,7 +278,6 @@
         "apps/ui/src/lib/hyperdxBrowser.test.ts",
         "apps/ui/src/providers/AuthProvider.test.tsx",
         "packages/aws-cdk/src/efs-mount.test.ts",
-        "packages/aws-cdk/src/sandbox-host.test.ts",
         "packages/aws-cdk/src/secrets-construct.test.ts"
       ],
       "rules": {
@@ -348,7 +347,7 @@
         "apps/ui/src/features/workspaces/ConversationNameInput.tsx",
         "apps/ui/src/features/workspaces/WorkspaceCommandPalette.tsx",
         "apps/ui/src/features/workspaces/WorkspaceFilesPane.tsx",
-        "apps/ui/src/features/workspaces/settings/DangerCard.tsx"
+        "apps/ui/src/features/workspaces/settings/DangerRow.tsx"
       ],
       "rules": {
         "jsx-a11y/no-autofocus": "off"

@@ -17,9 +17,13 @@ import { expect, it, vi } from "vitest"
 import { parseEnv } from "../../config/env.js"
 import { withOrgDbContext } from "../../db/client.js"
 import { conversations } from "../../db/schema/conversations.js"
+import { workspaces } from "../../db/schema/workspaces.js"
 import { conversationIdFromIdempotencyKey } from "../../lib/id.js"
 import { sandboxGitTokenStore } from "../../models/sandbox-git-tokens.js"
-import { listSandboxInstances } from "../../models/workspaces.js"
+import {
+  getDesiredWorkspaceRevision,
+  listSandboxInstances,
+} from "../../models/workspaces.js"
 import { withNativeChatFixture } from "../../test/native-chat-fixture.js"
 import {
   recordedRunGitToken,
@@ -533,6 +537,52 @@ it(
                 }),
               }
         },
+      },
+    )
+  },
+)
+
+it(
+  "gives OpenCode the result of a ctxpipe tool in the scope of the run",
+  { timeout: 90_000 },
+  async () => {
+    await withNativeChatFixture(
+      async (f) => {
+        // The tools need a published revision.
+        await withOrgDbContext(f.orgId, async (db) =>
+          db
+            .update(workspaces)
+            .set({
+              activeRevision: await getDesiredWorkspaceRevision(f.workspaceId),
+            })
+            .where(eq(workspaces.id, f.workspaceId)),
+        )
+        const results: string[] = []
+        for await (const chunk of streamTanstackWorkspaceChat({
+          conversationId: f.conversationId,
+          orgId: f.orgId,
+          orgSlug: f.orgSlug,
+          workspaceId: f.workspaceId,
+          desiredUrl: f.directory,
+          desiredSha: f.sha,
+          defaultBranch: "main",
+          writeStatus: "read_only",
+          prompt: "Which repositories does this Workspace have?",
+        }))
+          if (chunk.type === "TOOL_CALL_RESULT")
+            results.push(String(chunk.content))
+        // The Workspace links no repository. A tool with no scope gives an
+        // error here.
+        expect(results).toEqual(["repositories: []"])
+      },
+      undefined,
+      {
+        toolCall: (request) =>
+          (request.messages as Array<{ role: string }>).some(
+            (message) => message.role === "tool",
+          )
+            ? undefined
+            : { name: "tanstack_list_repositories", arguments: "{}" },
       },
     )
   },

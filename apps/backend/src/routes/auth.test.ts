@@ -14,11 +14,13 @@ const previousEnv = {
 async function createTestApp(options?: {
   /** When true, process.env and route `env` omit AUTH_ISSUER (PRM uses AS metadata issuer). */
   omitAuthIssuer?: boolean
+  challenge?: string
 }): Promise<Hono<AppEnv>> {
   const app = new Hono<AppEnv>()
   app.use("*", async (c, next) => {
     const baseEnv = {
       AUTH_BASE_URL: "https://backend.example.com",
+      OPENAI_APPS_CHALLENGE: options?.challenge,
       DATABASE_URL: "postgres://localhost:5432/ctxpipe",
       UI_PROXY_URL: "http://ui:3002",
       AUTH_SECRET: "abcdefghijklmnopqrstuvwxyz123456",
@@ -65,6 +67,28 @@ describe("auth metadata routes", () => {
     process.env.AUTH_BASE_URL = previousEnv.AUTH_BASE_URL
     process.env.AUTH_ISSUER = previousEnv.AUTH_ISSUER
   })
+
+  it.each(["sample-A1_b.2", "  sample-A1_b.2\n"])(
+    "serves the public OpenAI domain challenge without whitespace (%s)",
+    async (challenge) => {
+      const app = await createTestApp({ challenge })
+      const response = await app.request("/.well-known/openai-apps-challenge")
+      expect(response.status).toBe(200)
+      expect(response.headers.get("content-type")).toMatch(/^text\/plain/)
+      expect(response.headers.get("cache-control")).toBe("no-store")
+      expect(await response.text()).toBe("sample-A1_b.2")
+    },
+  )
+
+  it.each([undefined, "", "   "])(
+    "returns 404 without an OpenAI challenge (%s)",
+    async (challenge) => {
+      const app = await createTestApp({ challenge })
+      const response = await app.request("/.well-known/openai-apps-challenge")
+      expect(response.status).toBe(404)
+      expect(response.headers.get("cache-control")).toBe("no-store")
+    },
+  )
 
   it("returns protected resource metadata for MCP endpoint", async () => {
     const app = await createTestApp()

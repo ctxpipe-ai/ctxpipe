@@ -10,22 +10,23 @@ import {
 import type { SourceAdapter } from "../../domain/workspace-sources/adapter.js"
 import type { PagerdutySourceScope } from "../../domain/workspace-sources/providers/pagerduty.js"
 import {
-  countSourceFailure,
-  type PagerdutySourceSync,
+  SOURCE_ITEM_MAX_TRIES,
+  staleSourcePaths,
+  syncSourceItems,
+} from "../../domain/workspace-sources/sync-items.js"
+import {
   parsePagerdutyConnectionStored,
+  type SourceSyncState,
 } from "../../lib/connection-config.js"
-import { saveConnectionSourceSync } from "../../models/connection-source-sync.js"
 import {
   getPagerdutyConnectionByConnectionId,
   type PagerdutyConnection,
   recordPagerdutyOAuthRevocation,
 } from "../../models/pagerduty-connector.js"
-import { getLogger } from "../../observability/logger.js"
 import {
-  connectorCommitFileUnchanged,
-  connectorPathMatchesPreservation,
   createConnectorAssetBudget,
   createConnectorAssetBytePool,
+  withoutUnchanged,
 } from "../connectors/assets.js"
 import type { GitFileChange } from "../git/file-change.js"
 import {
@@ -48,12 +49,6 @@ const pagerdutySourceEventSchema = z.object({
 })
 export type PagerdutySourceEvent = z.infer<typeof pagerdutySourceEventSchema>
 
-/**
- * A service that is gone or out of reach (404 or 403) in this many sync
- * cycles goes out of access. Before that, the Workspace keeps its last copy.
- */
-export const PAGERDUTY_SYNC_MAX_TRIES = 3
-
 /** The text that a source of a revoked PagerDuty connection shows. */
 const RECONNECT_DETAIL =
   "PagerDuty does not accept the ctxpipe access any more. Reconnect PagerDuty on the Connectors page."
@@ -70,7 +65,7 @@ type ConnectionState =
   | {
       ready: true
       connection: PagerdutyConnection
-      sourceSync: PagerdutySourceSync
+      sourceSync: SourceSyncState
     }
   | { ready: false; revoked: boolean }
 
@@ -114,7 +109,7 @@ async function loadStoredConfig(orgId: string, connectionId: string) {
 async function loadSourceSync(
   orgId: string,
   connectionId: string,
-): Promise<PagerdutySourceSync> {
+): Promise<SourceSyncState> {
   return (
     (await loadStoredConfig(orgId, connectionId))?.sourceSync ?? {
       failures: {},
@@ -140,8 +135,6 @@ async function markRevoked(
   )
 }
 
-type Capture = { files: GitFileChange[]; preserve: string[] }
-
 /** Capture one incident into the folder of its service. */
 async function captureIncident(input: {
   incident: Exclude<
@@ -149,7 +142,7 @@ async function captureIncident(input: {
     "not_found"
   >
   bytePool?: ReturnType<typeof createConnectorAssetBytePool>
-}): Promise<Capture> {
+}) {
   const captured = await capturePagerdutyIncidentAssets({
     incident: input.incident,
     budget: createConnectorAssetBudget(),
@@ -157,36 +150,6 @@ async function captureIncident(input: {
     root: pagerdutyServiceIncidentsRoot(input.incident.serviceId),
   })
   return { files: captured.files, preserve: captured.preservePathPrefixes }
-}
-
-/** The stale paths under `prefixes`: not written now and not preserved. */
-function stalePaths(input: {
-  existing: readonly string[]
-  prefixes: readonly string[]
-  capture: Capture
-}): string[] {
-  const desired = new Set(input.capture.files.map((file) => file.path))
-  return input.existing.filter(
-    (path) =>
-      input.prefixes.some((prefix) => path.startsWith(prefix)) &&
-      !desired.has(path) &&
-      !input.capture.preserve.some((preserve) =>
-        connectorPathMatchesPreservation(path, preserve),
-      ),
-  )
-}
-
-function withoutUnchanged(
-  files: GitFileChange[],
-  existing: ReadonlyArray<{ path: string; sha: string | null }> | undefined,
-): GitFileChange[] {
-  if (!existing) return files
-  const shas = new Map(
-    existing.flatMap((file) =>
-      file.sha ? [[file.path, file.sha] as const] : [],
-    ),
-  )
-  return files.filter((file) => !connectorCommitFileUnchanged(file, shas))
 }
 
 /**
@@ -266,115 +229,52 @@ export const pagerdutySourceAdapter: SourceAdapter<PagerdutySourceScope> = {
         return { files: [], deletePaths: prior }
       const capture = await captureIncident({ incident })
       return {
-        files: withoutUnchanged(capture.files, existing),
-        deletePaths: stalePaths({ existing: prior, prefixes: roots, capture }),
+        files: withoutUnchanged(capture.files, existing ?? []),
+        deletePaths: staleSourcePaths(prior, capture),
       }
     }
 
     // A full sync: each service on its own, so one failure skips only it.
-    const failures = { ...state.sourceSync.failures }
-    const files: GitFileChange[] = []
-    const deletePaths: string[] = []
-    const keepPaths: string[] = []
-    const unreachable: Array<{
-      path: string
-      status: "out_of_access"
-      detail: string
-    }> = []
     const bytePool = createConnectorAssetBytePool()
-    const now = new Date()
-    let revoked = false
-    for (const serviceId of serviceIds) {
-      const root = pagerdutyServiceIncidentsRoot(serviceId)
-      const key = failureKey(serviceId)
-      if (revoked) {
-        keepPaths.push(root)
-        continue
-      }
-      try {
-        const service = await getPagerdutyService({
-          accessToken,
-          region: connection.region,
-          serviceId,
-        })
-        if (service === "not_found" || service === "forbidden") {
-          keepPaths.push(root)
-          const counted = countSourceFailure({
-            count: countFailures,
-            failures,
-            key,
-            now,
-            detail: (tries) =>
-              `${missingDetail(serviceId, service)} (${tries} failed syncs)`,
-          })
-          if (counted && counted.tries >= PAGERDUTY_SYNC_MAX_TRIES)
-            unreachable.push({
-              path: root,
-              status: "out_of_access",
-              detail: counted.detail,
-            })
-          continue
-        }
-        const capture: Capture = { files: [], preserve: [] }
+    return syncSourceItems({
+      provider: "pagerduty",
+      orgId,
+      connectionId,
+      items: serviceIds.map((serviceId) => ({
+        serviceId,
+        key: failureKey(serviceId),
+        root: pagerdutyServiceIncidentsRoot(serviceId),
+      })),
+      sourceSync: state.sourceSync,
+      countFailures,
+      existing,
+      read: async ({ serviceId }) => {
+        const request = { accessToken, region: connection.region }
+        const service = await getPagerdutyService({ ...request, serviceId })
+        if (service === "not_found" || service === "forbidden")
+          return { missing: missingDetail(serviceId, service) }
+        const files: GitFileChange[] = []
+        const preserve: string[] = []
         const incidentIds = await listPagerdutyIncidentIdsForService({
-          accessToken,
-          region: connection.region,
+          ...request,
           serviceId,
         })
         for (const incidentId of incidentIds) {
           const incident = await getPagerdutyIncident({
-            accessToken,
-            region: connection.region,
+            ...request,
             incidentId,
           })
           if (incident === "not_found" || incident.serviceId !== serviceId)
             continue
           const captured = await captureIncident({ incident, bytePool })
-          capture.files.push(...captured.files)
-          capture.preserve.push(...captured.preserve)
+          files.push(...captured.files)
+          preserve.push(...captured.preserve)
         }
-        delete failures[key]
-        files.push(...withoutUnchanged(capture.files, existing))
-        deletePaths.push(
-          ...stalePaths({ existing: existingPaths, prefixes: [root], capture }),
-        )
-        // Without the existing files, keep the assets that did not download.
-        if (!existing) keepPaths.push(...capture.preserve)
-      } catch (error) {
-        keepPaths.push(root)
-        if (isPagerdutyAuthorizationRevokedError(error)) {
-          revoked = true
-          await markRevoked(orgId, connection, env)
-          continue
-        }
-        // A provider outage: keep the last copy, and do not count it.
-        getLogger().warn("PagerDuty source service capture failed", {
-          step: "pagerduty.sources.capture",
-          connectionId,
-          serviceId,
-          error: error instanceof Error ? error.message : String(error),
-        })
-      }
-    }
-    // A full sync sees every service, so it drops the counts of removed ones.
-    await saveConnectionSourceSync({
-      type: "pagerduty",
-      orgId,
-      connectionId,
-      sourceSync: {
-        failures: Object.fromEntries(
-          Object.entries(failures).filter(([key]) =>
-            serviceIds.some((serviceId) => failureKey(serviceId) === key),
-          ),
-        ),
+        return { files, preserve }
       },
+      isRevoked: isPagerdutyAuthorizationRevokedError,
+      markRevoked: () => markRevoked(orgId, connection, env),
     })
-    const kept = keepPaths.filter(
-      (path) => !unreachable.some((lost) => lost.path === path),
-    )
-    return existing
-      ? { files, deletePaths, keepPaths: kept, unreachable }
-      : { files, keepPaths: kept, unreachable }
   },
   async checkAccess({ orgId, connectionId, scope, env }) {
     const state = await loadConnectionState(orgId, connectionId, env)
@@ -407,7 +307,7 @@ export const pagerdutySourceAdapter: SourceAdapter<PagerdutySourceScope> = {
         }
         // During an outage, a failure that the sync recorded still shows.
         const recorded = sourceSync.failures[failureKey(serviceId)]
-        if (recorded && recorded.tries >= PAGERDUTY_SYNC_MAX_TRIES)
+        if (recorded && recorded.tries >= SOURCE_ITEM_MAX_TRIES)
           problems.push(recorded.detail)
       }
     }

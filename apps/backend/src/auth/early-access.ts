@@ -4,9 +4,12 @@ import { defineRequestState } from "@better-auth/core/context"
 import type { GenericEndpointContext } from "better-auth"
 import { APIError } from "better-auth/api"
 import { and, eq, gt, sql } from "drizzle-orm"
+import { decodeJwt } from "jose"
 import { z } from "zod"
 
 import {
+  EARLY_ACCESS_ORGANIZATION_APPROVAL,
+  EARLY_ACCESS_ORGANIZATION_APPROVAL_MESSAGE,
   EARLY_ACCESS_ORGANIZATION_LIMIT,
   EARLY_ACCESS_ORGANIZATION_LIMIT_MESSAGE,
   EARLY_ACCESS_REQUIRED,
@@ -14,7 +17,7 @@ import {
   EARLY_ACCESS_STAFF_EMAIL_DOMAIN,
 } from "../../../../shared/early-access.js"
 import { getSystemDb } from "../db/client.js"
-import { invitations, members, users } from "../db/schema/auth.js"
+import { accounts, invitations, members, users } from "../db/schema/auth.js"
 import { earlyAccessInviteRedemptions } from "../db/schema/early_access_invite_redemptions.js"
 import { crmIntakeRecords, recordWaitlistForCrm } from "../domain/crm-intake.js"
 import { generateObjectId } from "../lib/id.js"
@@ -27,8 +30,9 @@ import { generateObjectId } from "../lib/id.js"
  * organization invitation for its email, or a staff address of the Google
  * Workspace of the ctxpipe team (CTX-2009). Each other sign-up is refused with
  * `EARLY_ACCESS_REQUIRED` and goes to the CRM as `app-waitlist`. Each user can
- * then also create one organization. Without the variable (self-host,
- * previews, local) nothing here runs.
+ * then also create one organization, but a user who came through an
+ * organization invitation cannot create one (CTX-2154). Without the variable
+ * (self-host, previews, local) nothing here runs.
  *
  * The token is `v1.<payload>.<sig>`: payload is base64url of the JSON
  * `{"id":"<inviteId>","exp":<unix seconds>}`, sig is base64url of the
@@ -276,22 +280,70 @@ export async function guardEmailSignUp(
 }
 
 /**
- * Refuses a second organization of a user while the gate is on. It counts the
+ * If the user can create an organization while the gate is on: the user used
+ * a CRM invite, has an account from before the gate, or is staff. All other
+ * users came through an organization invitation, which any owner can send, so
+ * the ctxpipe team did not approve them.
+ */
+export async function approvedForOrganization(user: {
+  id: string
+  createdAt: Date
+}): Promise<boolean> {
+  // The gate was on in hosted production from this time.
+  if (user.createdAt < new Date("2026-12-08T09:24:00Z")) return true
+  const db = getSystemDb()
+  const [redemption] = await db
+    .select({ inviteId: earlyAccessInviteRedemptions.inviteId })
+    .from(earlyAccessInviteRedemptions)
+    .where(eq(earlyAccessInviteRedemptions.userId, user.id))
+  if (redemption) return true
+  // Staff, with the same proof as at the sign-up, from the ID token of the
+  // last Google sign-in. Better Auth got that token from Google. An expired
+  // one does not count: a person who left the team keeps the account, but
+  // cannot get a new token of the Workspace.
+  const googleAccounts = await db
+    .select({ idToken: accounts.idToken })
+    .from(accounts)
+    .where(and(eq(accounts.userId, user.id), eq(accounts.providerId, "google")))
+  return googleAccounts.some(({ idToken }) => {
+    if (!idToken) return false
+    const { exp = 0, hd, email, email_verified } = decodeJwt(idToken)
+    return (
+      exp * 1000 > Date.now() &&
+      hd === EARLY_ACCESS_STAFF_EMAIL_DOMAIN &&
+      email_verified === true &&
+      typeof email === "string" &&
+      email.toLowerCase().endsWith(`@${EARLY_ACCESS_STAFF_EMAIL_DOMAIN}`)
+    )
+  })
+}
+
+/**
+ * Refuses a second organization of a user while the gate is on, and each
+ * organization of a user whom the ctxpipe team did not approve. It counts the
  * organizations that the user owns: an organization that the user joined by
  * invitation does not count.
  */
-export async function limitOrganizationsPerUser(userId: string): Promise<void> {
+export async function guardOrganizationCreate(user: {
+  id: string
+  createdAt: Date
+}): Promise<void> {
   const owned = await getSystemDb().$count(
     members,
     and(
-      eq(members.userId, userId),
+      eq(members.userId, user.id),
       sql`'owner' = any(string_to_array(${members.role}, ','))`,
     ),
   )
-  if (owned === 0) return
+  if (owned > 0)
+    throw new APIError("FORBIDDEN", {
+      code: EARLY_ACCESS_ORGANIZATION_LIMIT,
+      message: EARLY_ACCESS_ORGANIZATION_LIMIT_MESSAGE,
+    })
+  if (await approvedForOrganization(user)) return
   throw new APIError("FORBIDDEN", {
-    code: EARLY_ACCESS_ORGANIZATION_LIMIT,
-    message: EARLY_ACCESS_ORGANIZATION_LIMIT_MESSAGE,
+    code: EARLY_ACCESS_ORGANIZATION_APPROVAL,
+    message: EARLY_ACCESS_ORGANIZATION_APPROVAL_MESSAGE,
   })
 }
 

@@ -67,7 +67,7 @@ Q1, Q4, Q5, Q6 are the product promise and they are all cross-tool joins. Search
 | PullRequest, File | extension | branch: PR extract + `linkLocatedPaths` (deterministic) | File is the first join node |
 | Concept, Capability, Topic, Incident, Decision | extension | **nothing**. Declared in `retrieval/schema/extension.ts`, no extractor emits them | dead |
 
-**The 1:1 star, mechanically.** `extractInstructionUnits` globs `**/*.{md,mdc}` (cap 10,000 files) and LLM-reads each candidate into units hung on `svc:${repo}:./`. Context repositories are Markdown-only, so every Linear issue, Notion page and Slack thread became "instructions" on a stub root Service. TruRec AI reportedly reached ~4k such units (not re-verified; measure before re-ingest, §8). The branch stops the flood by skipping connector prefixes. It does not add anything in their place.
+**The 1:1 star, mechanically.** `extractInstructionUnits` globs `**/*.{md,mdc}` (cap 10,000 files) and LLM-reads each candidate into units hung on `svc:${repo}:./`. Context repositories are Markdown-only, so every Linear issue, Notion page and Slack thread became "instructions" on a stub root Service. One organization reportedly reached ~4k such units (not re-verified; measure before re-ingest, §8). The branch stops the flood by skipping connector prefixes. It does not add anything in their place.
 
 **Connector content has no typed path to the graph.** Linear, Notion, Slack and Confluence write structured frontmatter into the context repository and trigger ingestion (ADR-028 §6). No extractor reads that frontmatter. The PR mirror on this branch is the first one that does.
 
@@ -367,7 +367,7 @@ Should fix: one commit per PR in backfill (`sync.ts:138`) versus Linear's single
 - Root narrowing keeps `./`: `graphs/codeIngestionGraph/nodes/narrowRootsForPartialDiff.ts`.
 - Retraction needle and path regex: `retrieval/services/ingestionRetraction.ts:78-96`. Logical key derivation: `retrieval/services/logicalSourceKey.ts:9`.
 
-## Appendix C. Preview findings on TruRec AI (2026-09-17, PR #335, Railway `pr-335`)
+## Appendix C. Preview findings on a test organization (2026-09-17, PR #335, Railway `pr-335`)
 
 Production baseline (`graph-quality-report`, read-only): 7 791 objects, 7 820 claims, 6 429 `InstructionUnit` of which 4 508 derived from connector Markdown, join density 0.4%. Instruction-unit evidence in production spans **586 distinct ingestion hashes**: every merge webhook re-extracted and nothing was ever retracted.
 

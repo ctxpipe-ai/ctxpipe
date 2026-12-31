@@ -3,7 +3,10 @@ import { and, eq } from "drizzle-orm"
 import { parseEnv } from "../config/env.js"
 import { getOrgDb, withOrgDbContext } from "../db/client.js"
 import { CONNECTION_TYPE_FORGE, connections } from "../db/schema/connections.js"
-import { tryParseForgeConnectionConfig } from "../lib/connection-config.js"
+import {
+  decryptForgeSecret,
+  tryParseForgeConnectionConfig,
+} from "../lib/connection-config.js"
 
 type AtlassianOauthCreds = {
   clientId: string
@@ -57,7 +60,10 @@ export async function getAtlassianOauthCredsForForgeConnection(
     if (config?.atlassianOAuthClientId && config?.atlassianOAuthClientSecret) {
       return {
         clientId: config.atlassianOAuthClientId,
-        clientSecret: config.atlassianOAuthClientSecret,
+        clientSecret: decryptForgeSecret(
+          config.atlassianOAuthClientSecret,
+          parseEnv(process.env),
+        ),
       }
     }
     return getAtlassianGlobalEnvOauthCredsIfAllowed()

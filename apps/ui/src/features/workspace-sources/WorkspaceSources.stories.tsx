@@ -38,7 +38,7 @@ import { WorkspaceSources } from "./WorkspaceSources"
 const meta = preview.meta({
   title: "Components/WorkspaceSources/Sources",
   component: WorkspaceSources,
-  // The width of the Sources card in the Workspace settings pane, and no
+  // The width of the Sources row in the Workspace settings pane, and no
   // fixed height: the shot holds the section, not an empty area below it.
   decorators: [
     (Story) => (
@@ -514,6 +514,78 @@ export const EachStatus = meta.story({
           ],
         }),
       ),
+      connected,
+    )
+  },
+})
+
+const overLimitSources = workspaceSourceList({
+  plan: { name: "Blue", sourceLimit: 1, ingestionPaused: true },
+  items: [
+    linearSource,
+    {
+      ...githubSource,
+      status: "over_limit",
+      statusDetail:
+        "The plan of the organization has no room for this source. ctxpipe does not sync it now, and it keeps what it read before.",
+    },
+  ],
+})
+
+/**
+ * Sources section of the Workspace settings, which lists the sources of a
+ * Workspace: the plan pauses ingestion, and one source is over its limit. An
+ * owner or admin gets the link to Billing.
+ */
+export const PlanStopsSources = meta.story({
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await waitFor(() =>
+      expect(
+        canvas.getByText("1 source is over the limit of your plan"),
+      ).toBeVisible(),
+    )
+    await expect(canvas.getByText(/counts twice/)).toBeVisible()
+    await expect(canvas.getByText("Ingestion is paused")).toBeVisible()
+    await expect(canvas.getByText("Over the limit")).toBeVisible()
+    for (const link of await canvas.findAllByRole("link", {
+      name: "Open Billing",
+    })) {
+      await expect(link).toHaveAttribute("href", "/acme/api/v1/billing")
+      await expect(link).not.toHaveAttribute("rel")
+    }
+  },
+  beforeEach: ({ msw }) => {
+    msw.use(
+      workspaceSourcesHandler(overLimitSources),
+      githubInstallationReposHandler([]),
+      connected,
+    )
+  },
+})
+
+/**
+ * Sources section of the Workspace settings, which lists the sources of a
+ * Workspace: a member reads who can open Billing, and gets no link.
+ */
+export const PlanStopsSourcesMember = meta.story({
+  parameters: {
+    visual: { skip: "Behavior test: PlanStopsSources has the shot." },
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await expect(
+      await canvas.findAllByText(/Ask an owner or admin to open Billing/),
+    ).toHaveLength(2)
+    await expect(
+      canvas.queryByRole("link", { name: "Open Billing" }),
+    ).toBeNull()
+  },
+  beforeEach: ({ msw }) => {
+    msw.use(
+      activeMemberRoleHandler("member"),
+      workspaceSourcesHandler(overLimitSources),
+      githubInstallationReposHandler([]),
       connected,
     )
   },
@@ -2005,7 +2077,7 @@ export const GithubRepositoryLostAccess = meta.story({
 
 const manyLinkedRepositories = Array.from({ length: 312 }, (_, index) => {
   const name = `acme/service-${String(index + 1).padStart(3, "0")}`
-  const withIssues = (index + 1) % 75 === 0
+  const failed = (index + 1) % 75 === 0
   return {
     id: `lnk_many_${index + 1}`,
     workspaceId: "ws_story1",
@@ -2014,10 +2086,10 @@ const manyLinkedRepositories = Array.from({ length: 312 }, (_, index) => {
     desiredSha: "abc",
     indexedSha: "abc",
     createdAt: "2026-10-01T10:00:00.000Z",
-    ...(withIssues
+    ...(failed
       ? {
-          indexingStatus: "complete_with_issues" as const,
-          indexingError: "Code intelligence is incomplete for 1 project",
+          indexingStatus: "failed" as const,
+          indexingError: "The Git host did not answer",
         }
       : {}),
   }
@@ -2039,7 +2111,7 @@ export const GithubManyRepositories = meta.story({
     })
     const list = within(listElement)
     await expect(list.getAllByRole("listitem")).toHaveLength(5)
-    await expect(list.getAllByText("Indexed with issues")).toHaveLength(4)
+    await expect(list.getAllByText("Not indexed")).toHaveLength(4)
 
     await expect(list.queryByText("Linked by a repositories file")).toBeNull()
     const toggle = canvas.getByRole("button", { name: "Show all 312" })

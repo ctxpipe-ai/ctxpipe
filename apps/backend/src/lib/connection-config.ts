@@ -4,6 +4,7 @@ import type { Env } from "../config/env.js"
 import {
   decryptConnectionSecret,
   encryptConnectionSecret,
+  isConnectionSecretCiphertext,
 } from "./connection-secrets.js"
 
 /**
@@ -283,6 +284,16 @@ const sourceSyncFailuresSchema = z
 type SourceSyncFailures = z.infer<typeof sourceSyncFailuresSchema>
 
 /**
+ * The Workspace sources sync state of a connection (ADR-050): the items that
+ * failed for good, so that a deleted or unreadable item stops after a bounded
+ * number of tries. The key is `<kind>:<id>`, for example `service:<id>`.
+ */
+export const sourceSyncStateSchema = z.object({
+  failures: sourceSyncFailuresSchema,
+})
+export type SourceSyncState = z.infer<typeof sourceSyncStateSchema>
+
+/**
  * Count one more failed sync cycle of `key` in `failures` (changed in
  * place), and give the new entry. A key that was counted in the last hour
  * is not counted again (a burst of webhook syncs), and gives null. With
@@ -335,6 +346,7 @@ export const forgeConnectionConfigSchema = z
     installationContext: z.string().nullable().optional(),
     installationId: z.string().nullable().optional(),
     appId: z.string().nullable().optional(),
+    /** AES-GCM ciphertext (see `encryptForgeSecrets`). */
     appSystemToken: z.string().nullable().optional(),
     atlassianApiBaseUrl: z.string().nullable().optional(),
     installedByUserId: z.string().nullable().optional(),
@@ -344,7 +356,7 @@ export const forgeConnectionConfigSchema = z
     confluenceSiteHost: z.string().nullable().optional(),
     /** Atlassian Marketplace / hosted link to install the Forge app for this connection (non-secret). */
     confluenceForgeInstallUrl: z.string().url().nullable().optional(),
-    /** Scoped Atlassian / Forge API token (operator) — same sensitivity as other secrets. */
+    /** AES-GCM ciphertext of the scoped Atlassian / Forge API token (operator). */
     forgeScopedApiToken: z.string().nullable().optional(),
     /** Atlassian account email matching `forgeScopedApiToken` (Forge CLI FORGE_EMAIL). */
     forgeOperatorEmail: z.string().nullable().optional(),
@@ -353,7 +365,7 @@ export const forgeConnectionConfigSchema = z
     provisionStderr: z.string().nullable().optional(),
     provisionWorkflowRunId: z.string().nullable().optional(),
     lastProvisionAt: z.string().nullable().optional(),
-    /** Atlassian 3LO OAuth app (per Forge connection) — `clientId` is non-secret; `clientSecret` is sensitive. */
+    /** Atlassian 3LO OAuth app (per Forge connection) — `clientId` is non-secret; `clientSecret` is AES-GCM ciphertext. */
     atlassianOAuthClientId: z.preprocess(
       trimNullableConnectionString,
       z.string().nullable().optional(),
@@ -374,6 +386,47 @@ export const forgeConnectionConfigSchema = z
 
 export type ForgeConnectionConfig = z.infer<typeof forgeConnectionConfigSchema>
 
+/**
+ * Encrypts the secrets of a Forge config. The keys keep their names: a task of
+ * an older release then keeps the ciphertext when it writes the config back,
+ * and the scripts that find a secret by its ciphertext prefix find these too.
+ *
+ * `from: "input"` encrypts each value, also one that looks encrypted: a person
+ * must not get a copied ciphertext decrypted. `from: "stored"` encrypts only
+ * the plain text that an older release stored (CTX-2518).
+ */
+export function encryptForgeSecrets<
+  T extends {
+    appSystemToken?: unknown
+    forgeScopedApiToken?: unknown
+    atlassianOAuthClientSecret?: unknown
+  },
+>(config: T, env: Env, from: "input" | "stored"): T {
+  // Not parsed with the schema: the backfill must also encrypt a secret in a
+  // row that has another field which does not parse.
+  const encrypted: Partial<T> = {}
+  for (const key of [
+    "appSystemToken",
+    "forgeScopedApiToken",
+    "atlassianOAuthClientSecret",
+  ] as const) {
+    const value = trimNullableConnectionString(config[key])
+    if (typeof value !== "string") continue
+    if (from === "stored" && isConnectionSecretCiphertext(value)) continue
+    encrypted[key] = encryptConnectionSecret(value, env) as T[typeof key]
+  }
+  return Object.keys(encrypted).length > 0
+    ? { ...config, ...encrypted }
+    : config
+}
+
+/** Reads a stored Forge secret: ciphertext, or plain text of an older release. */
+export function decryptForgeSecret(stored: string, env: Env): string {
+  return isConnectionSecretCiphertext(stored)
+    ? decryptConnectionSecret(stored, env)
+    : stored
+}
+
 /** Runtime setup phases for Notion sync binding stored on `connections.config`. */
 const NOTION_SETUP_PHASES = [
   "draft",
@@ -385,17 +438,6 @@ const NOTION_SETUP_PHASES = [
 ] as const
 
 export type NotionSetupPhase = (typeof NOTION_SETUP_PHASES)[number]
-
-/**
- * The Workspace sources sync state of a Notion connection (ADR-050). It
- * counts the sync cycles in which a selected root failed, so a root that is
- * gone for good stops after a bounded number of tries.
- */
-const notionSourceSyncSchema = z.object({
-  /** Keyed `page:<id>` or `database:<id>`. */
-  failures: sourceSyncFailuresSchema,
-})
-export type NotionSourceSync = z.infer<typeof notionSourceSyncSchema>
 
 /** Typed slice of `connections.config` for `type === "notion"`. */
 export const notionConnectionConfigSchema = z
@@ -431,7 +473,7 @@ export const notionConnectionConfigSchema = z
     oauthClientSecretEnc: z.string().min(1).optional(),
     /** AES-GCM ciphertext of the Notion webhook verification token. */
     webhookSecretEnc: z.string().min(1).optional(),
-    sourceSync: notionSourceSyncSchema.optional(),
+    sourceSync: sourceSyncStateSchema.optional(),
   })
   .transform((c) => ({
     ...c,
@@ -478,46 +520,21 @@ export function encodeNotionTokensForDb(
 }
 
 /**
- * Replace legacy plaintext Notion tokens with ciphertext while preserving the
- * rest of the stored config. Returns `undefined` when no plaintext remains.
+ * Replace legacy plaintext Notion tokens with ciphertext and keep each other
+ * field of the stored config as it is, also one that the schema does not know
+ * or refuses. Returns `undefined` when no plaintext remains.
  */
 export function migrateLegacyNotionTokensForDb(
-  stored: NotionConnectionConfig,
+  stored: Record<string, unknown>,
   env: Env,
 ): Record<string, unknown> | undefined {
-  if (!stored.accessToken && !stored.refreshToken) return undefined
-  const {
-    accessToken: legacyAccessToken,
-    refreshToken: legacyRefreshToken,
-    ...rest
-  } = stored
-  const encodedAccessToken = stored.accessTokenEnc
-    ? {}
-    : legacyAccessToken
-      ? encodeNotionTokensForDb(
-          {
-            accessToken: legacyAccessToken,
-            refreshToken: legacyRefreshToken ?? null,
-          },
-          env,
-        )
-      : {}
-  const encodedRefreshToken =
-    stored.refreshTokenEnc ||
-    !legacyRefreshToken ||
-    encodedAccessToken.refreshTokenEnc
-      ? {}
-      : {
-          refreshTokenEnc: encryptConnectionSecret(
-            legacyRefreshToken.trim(),
-            env,
-          ),
-        }
-  return serialiseNotionConnectionConfigForDb({
-    ...rest,
-    ...encodedAccessToken,
-    ...encodedRefreshToken,
-  })
+  const { accessToken, refreshToken, ...migrated } = stored
+  if (!accessToken && !refreshToken) return undefined
+  if (typeof accessToken === "string" && !migrated.accessTokenEnc)
+    migrated.accessTokenEnc = encryptConnectionSecret(accessToken.trim(), env)
+  if (typeof refreshToken === "string" && !migrated.refreshTokenEnc)
+    migrated.refreshTokenEnc = encryptConnectionSecret(refreshToken.trim(), env)
+  return migrated
 }
 
 export function decodeNotionTokens(
@@ -678,17 +695,6 @@ export type PagerdutySetupPhase = (typeof PAGERDUTY_SETUP_PHASES)[number]
 const PAGERDUTY_REGIONS = ["us", "eu"] as const
 export type PagerdutyRegion = (typeof PAGERDUTY_REGIONS)[number]
 
-/**
- * The Workspace sources sync state of a PagerDuty connection (ADR-050). It
- * counts the sync cycles in which a selected service failed for good, so a
- * deleted or unreadable service stops after a bounded number of tries.
- */
-const pagerdutySourceSyncSchema = z.object({
-  /** Keyed `service:<id>`. */
-  failures: sourceSyncFailuresSchema,
-})
-export type PagerdutySourceSync = z.infer<typeof pagerdutySourceSyncSchema>
-
 /** Stored in `connections.config` for `type === "pagerduty"`. */
 export const pagerdutyConnectionConfigStoredSchema = z
   .object({
@@ -712,7 +718,7 @@ export const pagerdutyConnectionConfigStoredSchema = z
     webhookSecretEnc: z.string().min(1).optional(),
     oauthClientId: z.string().min(1).optional(),
     oauthClientSecretEnc: z.string().min(1).optional(),
-    sourceSync: pagerdutySourceSyncSchema.optional(),
+    sourceSync: sourceSyncStateSchema.optional(),
   })
   .transform((config) => ({
     ...config,
@@ -838,16 +844,6 @@ export function pagerdutyOauthConfigured(
 }
 
 /**
- * The Workspace sources sync state of a Buildkite connection (ADR-057). It
- * counts the sync cycles in which a selected pipeline failed for good.
- */
-const buildkiteSourceSyncSchema = z.object({
-  /** Keyed `pipeline:<slug>`. */
-  failures: sourceSyncFailuresSchema,
-})
-export type BuildkiteSourceSync = z.infer<typeof buildkiteSourceSyncSchema>
-
-/**
  * Stored in `connections.config` for `type === "buildkite"` (ADR-057).
  * Buildkite has no OAuth app for other products, so an organization owner or
  * admin pastes an API access token. The webhook token is the one that
@@ -859,22 +855,12 @@ export const buildkiteConnectionConfigStoredSchema = z.object({
   apiTokenEnc: z.string().min(1),
   webhookTokenEnc: z.string().min(1).optional(),
   status: z.enum(["installed", "revoked"]),
-  sourceSync: buildkiteSourceSyncSchema.optional(),
+  sourceSync: sourceSyncStateSchema.optional(),
 })
 
 export type BuildkiteConnectionConfigStored = z.infer<
   typeof buildkiteConnectionConfigStoredSchema
 >
-
-/**
- * The Workspace sources sync state of a Plain connection (ADR-059). It
- * counts the sync cycles in which a Help Center or a label failed for good.
- */
-const plainSourceSyncSchema = z.object({
-  /** Keyed `helpCenter:<id>` or `label:<id>`. */
-  failures: sourceSyncFailuresSchema,
-})
-export type PlainSourceSync = z.infer<typeof plainSourceSyncSchema>
 
 /**
  * Stored in `connections.config` for `type === "plain"` (ADR-059). The
@@ -888,7 +874,7 @@ export const plainConnectionConfigStoredSchema = z.object({
   status: z.enum(["installed", "revoked"]),
   webhookTargetId: z.string().min(1).optional(),
   webhookTokenEnc: z.string().min(1).optional(),
-  sourceSync: plainSourceSyncSchema.optional(),
+  sourceSync: sourceSyncStateSchema.optional(),
 })
 
 export type PlainConnectionConfigStored = z.infer<

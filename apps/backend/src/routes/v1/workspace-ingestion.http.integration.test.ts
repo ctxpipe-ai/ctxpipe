@@ -257,7 +257,11 @@ describe("Active ingestion of a Workspace (Postgres)", () => {
       destinations: [{ workspaceId: busy, generation: 1, sourcePath: "x" }],
       needsUpgrade: [legacy],
     })
+    // The discovery waited for a sandbox once.
     await insertStep("run_shards", "discover-roots", "completed", {
+      sandboxSlotsFull: true,
+    })
+    await insertStep("run_shards", "discover-roots:wait-1", "completed", {
       bundle: "b",
       roots: packRoots(
         Array.from({ length: 45 }, (_, i) => ({

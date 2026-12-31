@@ -602,13 +602,36 @@ describe("workspace query HTTP helpers", () => {
     }
   })
 
-  it("carries the server's at-capacity message from a 429 chat prepare", async () => {
-    const message =
-      "Workspace chat is at capacity: your organization already has 50 chats running."
+  it.each([
+    {
+      name: "the at-capacity message of a 429",
+      status: 429,
+      body: {
+        error:
+          "Workspace chat is at capacity: your organization already has 50 chats running.",
+      },
+      shown: "already has 50 chats running",
+    },
+    {
+      name: "the message of a chat that needs a GitHub connection",
+      status: 503,
+      body: {
+        code: "github_connection_required",
+        error: "Chat needs a GitHub connection.",
+      },
+      shown: "Chat needs a GitHub connection.",
+    },
+    {
+      name: "a general message for each other failure",
+      status: 503,
+      body: { error: "Agent Vault is not reachable" },
+      shown: "Failed to prepare workspace chat",
+    },
+  ])("shows $name of a chat prepare", async ({ status, body, shown }) => {
     server.use(
       http.post(
         "http://localhost:3000/:orgSlug/api/v1/conversations/:conversationId/prepare",
-        () => HttpResponse.json({ error: message }, { status: 429 }),
+        () => HttpResponse.json(body, { status }),
       ),
     )
     const queryClient = new QueryClient({
@@ -618,17 +641,18 @@ describe("workspace query HTTP helpers", () => {
       queryClient.fetchQuery(
         workspaceChatPrepareOptions("acme", "conv_1", "ws_1"),
       ),
-    ).rejects.toThrow(message)
+    ).rejects.toThrow(shown)
   })
 })
 
 describe("refreshConversationAfterTurn", () => {
-  it("marks the Files tree, status, turn changes and every Diff pane query stale", async () => {
+  it("marks the Files tree, status, turn changes, pull request and every Diff pane query stale", async () => {
     const client = new QueryClient()
     const keys = [
       workspaceKeys.conversationGitTree("acme", "conv_1"),
       workspaceKeys.conversationGitStatus("acme", "conv_1"),
       workspaceKeys.conversationTurnChanges("acme", "conv_1"),
+      workspaceKeys.conversationPullRequest("acme", "conv_1"),
       workspaceKeys.conversationGitDiff("acme", "conv_1"),
       workspaceKeys.conversationGitDiff("acme", "conv_1", "run_1"),
     ]

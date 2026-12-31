@@ -29,6 +29,7 @@ import {
 import { applyMcpScopeRules } from "../auth/oauth-scope-request.js"
 import { getSystemDb } from "../db/client.js"
 import { invitations, organizations } from "../db/schema/auth.js"
+import { billingSettings } from "../domain/billing.js"
 
 function authorizationServersForProtectedResourceMetadata(
   env: AppEnv["Variables"]["env"],
@@ -87,6 +88,9 @@ export function registerAuthRoutes(app: Hono<AppEnv>) {
       providers: socialProviders,
       // The UI sends a user only to this GitHub authorize page.
       githubAuthorizeUrl: githubOAuthUrls(c.var.env).authorizeUrl,
+      // Only when this is true, the UI asks whether the organization has the
+      // Billing link (ADR-083).
+      billing: billingSettings(c.var.env) !== null,
     })
   })
 
@@ -186,6 +190,12 @@ export function registerAuthRoutes(app: Hono<AppEnv>) {
       await logOAuthError(prepared.request, response, prepared.oauthTokenHints)
     }
     return response
+  })
+
+  app.get("/.well-known/openai-apps-challenge", (c) => {
+    c.header("Cache-Control", "no-store")
+    const token = c.var.env.OPENAI_APPS_CHALLENGE?.trim()
+    return token ? c.text(token) : c.notFound()
   })
 
   app.get("/.well-known/oauth-authorization-server", (c) =>

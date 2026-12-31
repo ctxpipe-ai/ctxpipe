@@ -40,11 +40,14 @@ export const buildkiteSourceScopeSchema = z
 export type BuildkiteSourceScope = z.infer<typeof buildkiteSourceScopeSchema>
 
 /** The Buildkite source scope: a set of pipeline slugs. */
-export const buildkiteSourceScope: SourceScopeDefinition<BuildkiteSourceScope> =
-  {
-    connectionType: "buildkite",
-    label: "Buildkite",
-    schema: buildkiteSourceScopeSchema,
-    summarize: ({ pipelines }) =>
-      `${pipelines.length} Buildkite pipeline${pipelines.length === 1 ? "" : "s"}`,
-  }
+export const buildkiteSourceScope: SourceScopeDefinition<
+  BuildkiteSourceScope,
+  "buildkite"
+> = {
+  connectionType: "buildkite",
+  syncsContent: true,
+  label: "Buildkite",
+  schema: buildkiteSourceScopeSchema,
+  summarize: ({ pipelines }) =>
+    `${pipelines.length} Buildkite pipeline${pipelines.length === 1 ? "" : "s"}`,
+}

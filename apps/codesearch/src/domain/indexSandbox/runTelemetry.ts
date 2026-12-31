@@ -64,12 +64,14 @@ export function recordTaskStart(
  * for the checkout or for each root: the SCIP dashboard counts them. The runner
  * runs the entries one after the other, so the spans follow each other,
  * from `totalMs` before `endedAtMs` (the end of the task). The report log
- * also holds the start of the task (`recordTaskStart`), if the run has one.
+ * also holds the start of the task (`recordTaskStart`), if the run has one,
+ * and the attempt of the run (each attempt before it found no instance).
  */
 export function emitRunReport(
   report: IndexRunReport,
   endedAtMs: number,
   taskStart?: TaskStart,
+  attempt = 1,
 ): void {
   const tracer = trace.getTracer("codesearch")
   let at = endedAtMs - report.totalMs
@@ -118,5 +120,6 @@ export function emitRunReport(
     totalMs: report.totalMs,
     ...counts,
     ...taskStart,
+    attempt,
   })
 }

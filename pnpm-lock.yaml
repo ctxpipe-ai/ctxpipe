@@ -194,7 +194,7 @@ patchedDependencies:
   '@daveyplate/better-auth-ui@3.4.0': 27ea09d8c94096c10d2d9db0a4c72d64b5f016e990f70d70cbaf8a81f0dbfc28
   '@hono/zod-openapi@1.6.3': 90d1056918522f459c2439b685cf2cc211c0c3f42a1c673eb8f37c72b9534fa9
   '@tanstack/ai-openai@1.2.0': b0dc544d76c0842518b3747024e7002f2c404ee0e7afa39a9bb3f8ef5f99d409
-  '@tanstack/ai-opencode@1.0.1': 9463f5e6144b93a6838c53aefce8cfb189d70586decf08f52bdd782e5b4f746b
+  '@tanstack/ai-opencode@1.0.1': 30ed5c4ab8b62f6ea2811dafcce3f788d3f704a1eeafc7d0cda89c545e3096c7
   '@tanstack/ai-openrouter@1.1.2': 61839a1dcdc338124d0245a24b3cd5b1ad412059cd316ba4012e61957eca9851
   fast-json-patch@3.1.1: 25ebefa74813316903ca26f95ca6582cd57b4433beab190214c8bcfae78b265e
   opencode-ai@1.19.6: fbd7620d4152b3a7a000c2155af5372fb864fca5340d609c0ed34f9bce14c2d1
@@ -252,17 +252,23 @@ importers:
 
   apps/backend:
     dependencies:
-      '@aws-sdk/client-bedrock-agentcore':
-        specifier: ^3.1077.0
-        version: 3.1180.0
       '@aws-sdk/client-bedrock-runtime':
         specifier: ^3.1077.0
+        version: 3.1180.0
+      '@aws-sdk/client-ecs':
+        specifier: ^3.1180.0
+        version: 3.1180.0
+      '@aws-sdk/client-s3':
+        specifier: ^3.1180.0
         version: 3.1180.0
       '@aws-sdk/client-sesv2':
         specifier: ^3.1101.0
         version: 3.1180.0
       '@aws-sdk/credential-providers':
         specifier: ^3.1169.0
+        version: 3.1180.0
+      '@aws-sdk/s3-request-presigner':
+        specifier: ^3.1180.0
         version: 3.1180.0
       '@better-auth/api-key':
         specifier: ^1.7.25
@@ -377,7 +383,7 @@ importers:
         version: 1.2.0(patch_hash=b0dc544d76c0842518b3747024e7002f2c404ee0e7afa39a9bb3f8ef5f99d409)(@aws-sdk/credential-provider-node@3.972.99)(@smithy/signature-v4@5.7.5)(@tanstack/ai@1.8.0(@opentelemetry/api@1.9.1)(zod@4.6.7))(google-auth-library@10.9.1(supports-color@10.2.2))(undici@8.14.0)(ws@8.23.1)(zod@4.6.7)
       '@tanstack/ai-opencode':
         specifier: 1.0.1
-        version: 1.0.1(patch_hash=9463f5e6144b93a6838c53aefce8cfb189d70586decf08f52bdd782e5b4f746b)(@tanstack/ai-sandbox@1.5.0(@tanstack/ai-persistence@1.1.0(@tanstack/ai@1.8.0(@opentelemetry/api@1.9.1)(zod@4.6.7))(vitest@5.1.0))(@tanstack/ai@1.8.0(@opentelemetry/api@1.9.1)(zod@4.6.7))(vitest@5.1.0)(zod@4.6.7))(@tanstack/ai@1.8.0(@opentelemetry/api@1.9.1)(zod@4.6.7))
+        version: 1.0.1(patch_hash=30ed5c4ab8b62f6ea2811dafcce3f788d3f704a1eeafc7d0cda89c545e3096c7)(@tanstack/ai-sandbox@1.5.0(@tanstack/ai-persistence@1.1.0(@tanstack/ai@1.8.0(@opentelemetry/api@1.9.1)(zod@4.6.7))(vitest@5.1.0))(@tanstack/ai@1.8.0(@opentelemetry/api@1.9.1)(zod@4.6.7))(vitest@5.1.0)(zod@4.6.7))(@tanstack/ai@1.8.0(@opentelemetry/api@1.9.1)(zod@4.6.7))
       '@tanstack/ai-openrouter':
         specifier: ^1.1.2
         version: 1.1.2(patch_hash=61839a1dcdc338124d0245a24b3cd5b1ad412059cd316ba4012e61957eca9851)(@tanstack/ai@1.8.0(@opentelemetry/api@1.9.1)(zod@4.6.7))
@@ -487,9 +493,6 @@ importers:
       '@opentelemetry/sdk-trace-node':
         specifier: ^2.12.1
         version: 2.12.1(@opentelemetry/api@1.9.1)
-      '@smithy/eventstream-codec':
-        specifier: ^4.5.2
-        version: 4.5.2
       '@tanstack/ai-client':
         specifier: ^1.1.1
         version: 1.2.1(@opentelemetry/api@1.9.1)(zod@4.6.7)
@@ -641,6 +644,9 @@ importers:
       fumadocs-ui:
         specifier: ^15.0.0
         version: 15.8.5(@tanstack/react-router@1.170.46(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(lucide-react@1.84.0(@types/react@19.3.3)(react@19.3.1))(next@15.5.29(@babel/core@8.1.4)(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@10.2.2)(tailwindcss@4.3.5)
+      geist:
+        specifier: ^1.10.0
+        version: 1.10.0(next@15.5.29(@babel/core@8.1.4)(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))
       next:
         specifier: ^15.3.0
         version: 15.5.29(@babel/core@8.1.4)(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -958,7 +964,7 @@ importers:
         specifier: ^5.8.1
         version: 5.8.1
       aws-cdk-lib:
-        specifier: ^2.260.0
+        specifier: ^2.278.0
         version: 2.278.0(constructs@10.8.1)
       constructs:
         specifier: ^10.6.0
@@ -1020,7 +1026,7 @@ importers:
   packages/aws-cdk:
     dependencies:
       aws-cdk-lib:
-        specifier: ^2.260.0
+        specifier: ^2.278.0
         version: 2.278.0(constructs@10.8.1)
       constructs:
         specifier: ^10.6.0
@@ -1130,7 +1136,7 @@ importers:
         specifier: ^4.1.4
         version: 4.1.4
       aws-cdk-lib:
-        specifier: ^2.260.0
+        specifier: ^2.278.0
         version: 2.278.0(constructs@10.8.1)
       constructs:
         specifier: ^10.6.0
@@ -1340,10 +1346,6 @@ packages:
 
   '@aws-sdk/client-auto-scaling@3.1180.0':
     resolution: {integrity: sha512-J6a4nPD6kmA7UV1ZFAJsX+NAEABcPYRd4LCPFBOSUM1xaR7fOHAJwdCBw9QbzycJrLDvXu5Ybykc3cQlYsyPRw==}
-    engines: {node: '>=20.0.0'}
-
-  '@aws-sdk/client-bedrock-agentcore@3.1180.0':
-    resolution: {integrity: sha512-QElCnAvaijioloB0UHjQ2NcD7mO1fFeQodkzuaemGBiRS5MKvWTnFCl1ZhRwMyzejsJeN0uN3HoNztCuS6rkvw==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/client-bedrock-runtime@3.1180.0':
@@ -6642,10 +6644,6 @@ packages:
     resolution: {integrity: sha512-A9uSdn72ozbRUSit0eib0TW7nXuNPlaeM0zcGkJ+nE6tFcSDbnmtwoxbTCFBukVQcszDAyvsd7+rTduPTXpygg==}
     engines: {node: '>=18.0.0'}
 
-  '@smithy/eventstream-codec@4.5.2':
-    resolution: {integrity: sha512-u4EAkaviMcQYlorFSnxFUgF/Dnbgiu2TzGmqOU4h3CL4MbvrYyNCXpFkcBwvAEU11EvspKX2zzS2uX7q+43VdQ==}
-    engines: {node: '>=18.0.0'}
-
   '@smithy/fetch-http-handler@5.8.1':
     resolution: {integrity: sha512-h8BdMUrUBhMhMaeK7QqAdINRZezCGuYOCpcOZZ1ewxbHST9rdTd09xwNpvLTYfzDRehxQiReK4SKbdYZxBA+ew==}
     engines: {node: '>=18.0.0'}
@@ -10022,6 +10020,14 @@ packages:
   gcp-metadata@8.1.2:
     resolution: {integrity: sha512-zV/5HKTfCeKWnxG0Dmrw51hEWFGfcF2xiXqcA3+J90WDuP0SvoiSO5ORvcBsifmx/FoIjgQN3oNOGaQ5PhLFkg==}
     engines: {node: '>=18'}
+
+  geist@1.10.0:
+    resolution: {integrity: sha512-se//HRh8eqvCv5jtWppNgmtAegg9tDHEfLJJcd7uJTDD0PLNwD3HcLQISGXzksmKGEEqSOK2mAxU3foHLI1fjQ==}
+    peerDependencies:
+      next: '>=13.2.0'
+    peerDependenciesMeta:
+      next:
+        optional: true
 
   generator-function@2.0.1:
     resolution: {integrity: sha512-SFdFmIJi+ybC0vjlHN0ZGVGHc3lgE0DxPAT0djjVg+kjOnSqclqmj0KQ7ykTOLP6YxoqOvuAODGdcHJn+43q3g==}
@@ -14405,17 +14411,6 @@ snapshots:
       tslib: 2.9.1
 
   '@aws-sdk/client-auto-scaling@3.1180.0':
-    dependencies:
-      '@aws-sdk/core': 3.981.2
-      '@aws-sdk/credential-provider-node': 3.972.99
-      '@aws-sdk/types': 3.975.1
-      '@smithy/core': 3.41.1
-      '@smithy/fetch-http-handler': 5.8.1
-      '@smithy/node-http-handler': 4.14.2
-      '@smithy/types': 4.20.0
-      tslib: 2.9.1
-
-  '@aws-sdk/client-bedrock-agentcore@3.1180.0':
     dependencies:
       '@aws-sdk/core': 3.981.2
       '@aws-sdk/credential-provider-node': 3.972.99
@@ -19862,11 +19857,6 @@ snapshots:
       '@smithy/types': 4.20.0
       tslib: 2.9.1
 
-  '@smithy/eventstream-codec@4.5.2':
-    dependencies:
-      '@smithy/core': 3.41.1
-      tslib: 2.9.1
-
   '@smithy/fetch-http-handler@5.8.1':
     dependencies:
       '@smithy/core': 3.41.1
@@ -20176,7 +20166,7 @@ snapshots:
       - ws
       - zod
 
-  '@tanstack/ai-opencode@1.0.1(patch_hash=9463f5e6144b93a6838c53aefce8cfb189d70586decf08f52bdd782e5b4f746b)(@tanstack/ai-sandbox@1.5.0(@tanstack/ai-persistence@1.1.0(@tanstack/ai@1.8.0(@opentelemetry/api@1.9.1)(zod@4.6.7))(vitest@5.1.0))(@tanstack/ai@1.8.0(@opentelemetry/api@1.9.1)(zod@4.6.7))(vitest@5.1.0)(zod@4.6.7))(@tanstack/ai@1.8.0(@opentelemetry/api@1.9.1)(zod@4.6.7))':
+  '@tanstack/ai-opencode@1.0.1(patch_hash=30ed5c4ab8b62f6ea2811dafcce3f788d3f704a1eeafc7d0cda89c545e3096c7)(@tanstack/ai-sandbox@1.5.0(@tanstack/ai-persistence@1.1.0(@tanstack/ai@1.8.0(@opentelemetry/api@1.9.1)(zod@4.6.7))(vitest@5.1.0))(@tanstack/ai@1.8.0(@opentelemetry/api@1.9.1)(zod@4.6.7))(vitest@5.1.0)(zod@4.6.7))(@tanstack/ai@1.8.0(@opentelemetry/api@1.9.1)(zod@4.6.7))':
     dependencies:
       '@opencode-ai/sdk': 1.19.6
       '@tanstack/ai': 1.8.0(@opentelemetry/api@1.9.1)(zod@4.6.7)
@@ -23495,6 +23485,10 @@ snapshots:
       json-bigint: 1.0.0
     transitivePeerDependencies:
       - supports-color
+
+  geist@1.10.0(next@15.5.29(@babel/core@8.1.4)(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)):
+    optionalDependencies:
+      next: 15.5.29(@babel/core@8.1.4)(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
 
   generator-function@2.0.1: {}
 

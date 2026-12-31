@@ -96,6 +96,8 @@ export type KnowledgeHead = TreeHead & {
    * (`case_duplicate_rows`); null: not known.
    */
   caseDuplicateRows: number | null
+  /** The projection version of that run (`parseKnowledgeProjectionVersion`). */
+  projectionVersion: string | null
   base?: TreeHead & { sha: string }
 }
 
@@ -174,6 +176,7 @@ export async function readyKnowledgeHeads(
       heads.set(workspaceId, {
         sha: base.lastSha ?? "",
         caseDuplicateRows: base.caseDuplicateRows,
+        projectionVersion: base.projectionVersion,
         ...baseHead,
       })
       continue
@@ -188,6 +191,7 @@ export async function readyKnowledgeHeads(
       heads.set(workspaceId, {
         sha: overlay.lastSha,
         caseDuplicateRows: overlay.caseDuplicateRows,
+        projectionVersion: overlay.projectionVersion,
         branch,
         treeVersion: overlay.treeVersion,
         base: { ...baseHead, sha: base.lastSha ?? "" },
