@@ -277,7 +277,10 @@ export function defineWorkspaceUpgradeReingestRepository(
           (await workflowRunEnded(run.id)) ||
           (await workflowRunEnded(input.upgradeRunId))
         )
-          await cancelIngestionRun(handle.workflowRun.id)
+          await cancelIngestionRun({
+            orgId: input.orgId,
+            runId: handle.workflowRun.id,
+          })
         return handle.workflowRun.id
       })
       for (let poll = 0; ; poll++) {
@@ -297,7 +300,7 @@ export function defineWorkspaceUpgradeReingestRepository(
                 spendUnknown,
               }
             if (!last) return null
-            await cancelIngestionRun(runId)
+            await cancelIngestionRun({ orgId: input.orgId, runId })
             return {
               status: "failed",
               runId,
