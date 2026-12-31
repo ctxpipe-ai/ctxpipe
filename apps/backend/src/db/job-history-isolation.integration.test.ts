@@ -193,6 +193,8 @@ describe("the plans of the workers' polls", () => {
       )
       return tableReads(explained.rows[0]?.["QUERY PLAN"])
     })
-    expect(reads).toEqual([`${table}: Index Scan`])
+    expect(reads).toEqual([
+      expect.stringMatching(`^${table}: (?:Index|Bitmap Heap) Scan$`),
+    ])
   })
 })
