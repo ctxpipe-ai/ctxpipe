@@ -50,7 +50,7 @@ ctxpipe reads nothing that you did not connect.
 | Cloudflare | The edge network: DNS, TLS, the proxy that each request to ctxpipe passes through, the tunnels to AWS, and Access for our internal tools |
 | OpenRouter | Model routing, only to zero data retention endpoints |
 | Microsoft Azure | Model host, through OpenRouter: Workspace chat, ingestion, images, and embeddings |
-| TypeSafe | Model host, through OpenRouter: the ranking of search results |
+| TypeSafe | Model host, through OpenRouter: the ranking and comparison of search results |
 | Anthropic | AI assistants used by the ctxpipe team for engineering operations; may process production logs and traces, outside OpenRouter, so zero data retention does not apply |
 | OpenAI | AI assistants used by the ctxpipe team for engineering operations; may process production logs and traces, outside OpenRouter, so zero data retention does not apply |
 | Resend | Delivery of early-access invites, and of the requests for access from our website |
@@ -107,7 +107,8 @@ and fixed values only: no name, email, IP address, key, or token.
 
 - We do not train models on your content.
 - We do not share data across organizations, and we do not sell it. The
-  sub-processors above only operate the product.
+  sub-processors above only help us operate the product and communicate with
+  you.
 - We do not ingest sources that you did not connect.
 
 ## Certifications
