@@ -12,8 +12,6 @@ import { log } from "../../observability/logger.js"
 import { EMPTY_ANSWER_TEXT, SANDBOX_CAPACITY_TEXTS } from "./chat-user-texts.js"
 import { maskCredentials } from "./mask-credentials.js"
 
-/** The text that the chat engine writes for an abort. */
-const RUN_ABORTED = "Request aborted"
 const CHAT_TURN_FAILED = "The chat turn failed. Send the message again."
 
 /**
@@ -104,9 +102,10 @@ export async function* withUserRunErrors(
         yield chunk
         continue
       }
+      // The chat engine writes "Request aborted" for each abort.
       const forUser =
         USER_RUN_ERROR_TEXTS.has(chunk.message) ||
-        (chunk.message === RUN_ABORTED && turn.signal?.aborted)
+        (chunk.message === "Request aborted" && turn.signal?.aborted)
       if (!forUser) logError(chunk.message)
       // A new chunk: the chunk of the engine can hold the answer of the model
       // provider in other fields.
