@@ -4,6 +4,7 @@ import { and, eq, inArray, sql } from "drizzle-orm"
 
 import { getSystemDb, withOrgDbContext } from "../../db/client.js"
 import { workspaceSources } from "../../db/schema/workspace_sources.js"
+import { PublicError } from "../../lib/public-error.js"
 import { CODESEARCH_SIZE_CAPACITY } from "../../openworkflow/codesearchCapacity.js"
 import { ingestWorkerShare } from "../../openworkflow/ingest-worker-share.js"
 import { openWorkflowNamespaceId } from "../../openworkflow/namespace.js"
@@ -510,13 +511,13 @@ export async function ingestionRunState(runId: string): Promise<
       done: true
       status: "completed" | "failed" | "canceled"
       output: unknown
-      error: string | null
+      error: { name?: string; message?: string } | null
     }
 > {
   const result = await getSystemDb().execute<{
     status: string
     output: unknown
-    error: { message?: string } | null
+    error: { name?: string; message?: string } | null
   }>(sql`
     select status, output, error from openworkflow.workflow_runs
     where namespace_id = ${openWorkflowNamespaceId()} and id = ${runId}
@@ -527,7 +528,7 @@ export async function ingestionRunState(runId: string): Promise<
       done: true,
       status: "failed",
       output: null,
-      error: "The ingestion run is gone.",
+      error: new PublicError("The ingestion run is gone."),
     }
   if (["pending", "running", "sleeping"].includes(row.status))
     return { done: false }
@@ -540,6 +541,6 @@ export async function ingestionRunState(runId: string): Promise<
           ? "canceled"
           : "failed",
     output: row.output,
-    error: row.error?.message ?? null,
+    error: row.error,
   }
 }

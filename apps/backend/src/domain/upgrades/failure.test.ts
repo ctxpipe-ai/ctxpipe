@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest"
 
+import { PublicError } from "../../lib/public-error.js"
+import { GIT_REMOTE_ACCESS_MESSAGES } from "../../services/git/clone-tree.js"
 import {
   classifyUpgradeFailure,
   isTemporaryFailure,
+  recordedFailureReason,
   safeFailureSummary,
 } from "./failure.js"
 
@@ -197,5 +200,55 @@ describe("isTemporaryFailure", () => {
           "An ingestion run of a source repository of this Workspace has not ended. The re-ingestion starts after it. The re-ingestion waited too long for its turn. Start it again.",
       }),
     ).toBe(false)
+  })
+})
+
+describe("recordedFailureReason", () => {
+  it("keeps a text that our code wrote for the user", () => {
+    const error = new PublicError("The Workspace is gone")
+    expect(recordedFailureReason(error)).toBe("The Workspace is gone")
+    // The error of a workflow step has the first error as its cause.
+    expect(
+      recordedFailureReason(new Error(error.message, { cause: error })),
+    ).toBe("The Workspace is gone")
+    // A workflow run keeps the name and the message of the first error.
+    expect(
+      recordedFailureReason({ name: "PublicError", message: error.message }),
+    ).toBe("The Workspace is gone")
+  })
+
+  it("keeps the text about a repository that refuses the access", () => {
+    expect(
+      recordedFailureReason(new Error(GIT_REMOTE_ACCESS_MESSAGES.denied)),
+    ).toBe(GIT_REMOTE_ACCESS_MESSAGES.denied)
+  })
+
+  // A raw error, and the class that it had before its text was replaced.
+  it.each([
+    ["spawn git EAGAIN", "server_busy", null],
+    ["fatal: Authentication failed", "source_access", "read_source"],
+    [
+      "Resource not accessible by integration",
+      "workspace_write_access",
+      "publish",
+    ],
+    ["the sandbox exited", "sandbox", "ingest"],
+    ["the semantic merge stopped", "publish_conflict", "publish"],
+    ["429 from the provider", "model", "ingest"],
+    ["stdout maxBuffer length exceeded", "repository_too_large", null],
+    ["git fetch did not finish in the time", "timeout", null],
+    ["the step did not finish in the time", "timeout", "ingest"],
+    ["Failed query: select 1", "unknown", null],
+    ["the editor could not start a process", "unknown", null],
+  ])("keeps the class of %j, and not its text", (message, code, step) => {
+    const before = { status: "failed", failureReason: message }
+    const failureReason = recordedFailureReason(
+      new Error(`${message} internal-detail`),
+    )
+    expect(failureReason).not.toContain("internal-detail")
+    expect(classifyUpgradeFailure(before)).toMatchObject({ code, step })
+    const after = { status: "failed", failureReason }
+    expect(classifyUpgradeFailure(after)).toMatchObject({ code, step })
+    expect(isTemporaryFailure(after)).toBe(isTemporaryFailure(before))
   })
 })

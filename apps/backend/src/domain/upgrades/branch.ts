@@ -1,3 +1,4 @@
+import { PublicError } from "../../lib/public-error.js"
 import { listOpenRepositoryPullRequestsByBranchPrefix } from "../../services/github/installation-write-client.js"
 
 type GithubInput = Parameters<
@@ -43,7 +44,7 @@ export function chooseUpgradeBranch(
   if (!taken.has(base)) return base
   for (let n = 2; n <= 11; n++)
     if (!taken.has(`${base}-${n}`)) return `${base}-${n}`
-  throw new Error(
+  throw new PublicError(
     `Pull requests that ctxpipe did not open use the upgrade branch ${base} and its next 10 suffixed names. Close some of them, then start the upgrade again.`,
   )
 }

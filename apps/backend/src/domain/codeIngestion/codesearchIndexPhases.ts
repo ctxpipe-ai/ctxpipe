@@ -10,7 +10,6 @@ import {
   isCodesearchTaskDeath,
   isHeadersTimeout,
   isMemoryFitFailure,
-  userFacingIndexingError,
 } from "../../lib/memoryFitError.js"
 import { withTransientHttpRetry } from "../../lib/withTransientHttpRetry.js"
 import { log } from "../../observability/logger.js"
@@ -109,7 +108,7 @@ async function codesearchPhaseFetch(
         step: "repository-index.memory_exceeded",
         path,
         repositoryId: auth.repositoryId,
-        error: userFacingIndexingError(error),
+        error: error instanceof Error ? error.message : String(error),
       })
       throw new Error(CODEBASE_DIDNT_FIT_AVAILABLE_MEMORY, { cause: error })
     }

@@ -324,6 +324,27 @@ it(
           expect(waiting?.status).toBe("awaiting_operator")
           expect(waiting?.upgrade.note).toContain("closed without a merge")
           expect(waiting?.upgrade.prUrl).toBeUndefined()
+
+          // GitHub refuses the next pull request: the row has a text of
+          // ctxpipe, and not the answer of GitHub.
+          f.server.use(
+            http.post(PULLS, () =>
+              HttpResponse.json(
+                {
+                  message: "Validation Failed",
+                  errors: [{ message: "internal-detail" }],
+                },
+                { status: 422 },
+              ),
+            ),
+          )
+          expect(await start()).toMatchObject({ kind: "queued" })
+          await expect
+            .poll(async () => (await row())?.status, { timeout: 60_000 })
+            .toBe("failed")
+          expect((await row())?.failureReason).toBe(
+            "GitHub refused the upgrade pull request. ctxpipe does not know the cause. The log of ctxpipe has more about it.",
+          )
         } finally {
           await worker.stop()
           await backend.stop()

@@ -1,10 +1,12 @@
 import { z } from "zod"
 
 import { parseEnv } from "../../config/env.js"
+import { ingestErrorFields } from "../../domain/ingestion/ingest-telemetry.js"
 import type { IngestionV2Input } from "../../domain/ingestion/ingestion-run.js"
 import {
   classifyUpgradeFailure,
   isTemporaryFailure,
+  recordedFailureReason,
 } from "../../domain/upgrades/failure.js"
 import {
   type ReingestRepositoryReport,
@@ -34,6 +36,7 @@ import { plainGitPins } from "../../domain/workspace-sources/plain-git-pin.js"
 import { resolveRepositoryReadTip } from "../../domain/workspaces/resolve-revision.js"
 import { CODE_FORMAT } from "../../domain/workspaces/workspace-format.js"
 import { withWorkspaceWriteContext } from "../../domain/workspaces/write-command.js"
+import { PublicError } from "../../lib/public-error.js"
 import {
   getWorkspaceUpgradeRow,
   transitionWorkspaceUpgradeRow,
@@ -185,7 +188,7 @@ export function runReport(
       report: [
         state.status === "canceled"
           ? "The ingestion run was canceled."
-          : `The ingestion run failed: ${state.error ?? "no reason given"}`,
+          : `The ingestion run failed: ${recordedFailureReason(state.error)}`,
       ],
     }
   const output = runOutputSchema.safeParse(state.output)
@@ -292,6 +295,15 @@ export function defineWorkspaceUpgradeReingestRepository(
             const spend = await ingestionRunSpend(runId)
             const spendUsd = spend.usd
             const spendUnknown = spend.unknown
+            if (state.done && state.status === "failed")
+              logReingestFailure(
+                "ingestion-failed",
+                // The run keeps the name and the message of its error.
+                Object.assign(new Error(state.error?.message), {
+                  name: state.error?.name,
+                }),
+                { ingestionRunId: runId },
+              )
             if (state.done)
               return {
                 ...runReport(state, input.workspaceId),
@@ -360,22 +372,39 @@ const plannedSchema = z.union([
 ])
 
 /**
+ * Log a failure of a re-ingestion. The message of its error can hold the URL
+ * of a repository or the output of a command in the sandbox, so the line has
+ * only the fields that hold neither, and the text that the user sees.
+ */
+function logReingestFailure(
+  step: "failed" | "ingestion-failed" | "repository-failed" | "tip-failed",
+  error: unknown,
+  fields: Record<string, string> = {},
+) {
+  // An error of a workflow run has its class only as its name. A name can
+  // hold other text, so only the plain name of a class goes to the log.
+  const [errorClass] =
+    /^[A-Z][A-Za-z]{0,60}Error$/.exec(
+      error instanceof Error ? error.name : "",
+    ) ?? []
+  getLogger().error("workspace-upgrade-reingest", {
+    step: `workspace-upgrade-reingest.${step}`,
+    reason: recordedFailureReason(error),
+    ...ingestErrorFields(error),
+    ...(errorClass ? { errorClass } : {}),
+    ...fields,
+  })
+}
+
+/**
  * The reason of a failed tip read, for the report: the rule that refused a
- * plain git URL (with the protocol rule), or the last line that git wrote (at most 300 characters).
- * Git writes no credential there: a token goes in the environment, not in
- * the URL.
+ * plain git URL (with the protocol rule), the refused access, or the text of
+ * ctxpipe for any other error.
  */
 function tipErrorText(error: unknown): string {
   if (error instanceof PlainGitUrlError) return plainGitRefusalReason(error)
-  const stderr = String((error as { stderr?: unknown }).stderr ?? "")
-  const line =
-    stderr
-      .split("\n")
-      .map((part) => part.trim())
-      .filter(Boolean)
-      .at(-1) ??
-    (error instanceof Error ? error.message.split("\n")[0] : String(error))
-  return (line ?? "").slice(0, 300)
+  logReingestFailure("tip-failed", error)
+  return recordedFailureReason(error)
 }
 
 /**
@@ -389,10 +418,10 @@ async function planReingest(input: {
   key: string
 }): Promise<z.infer<typeof plannedSchema>> {
   const workspace = await getWorkspaceById(input.workspaceId)
-  if (!workspace) throw new Error("The Workspace is gone")
+  if (!workspace) throw new PublicError("The Workspace is gone")
   const format = workspace.formatVersion
   if (format !== null && format > CODE_FORMAT)
-    throw new Error(
+    throw new PublicError(
       `The Workspace has format ${format}, which is newer than this ctxpipe version.`,
     )
   const blocked = reingestBlock({ ...workspace, format })
@@ -670,7 +699,7 @@ export function defineWorkspaceUpgradeReingest(
             // Refuse at the start, not halfway: the run has 5 fixed steps
             // and 2 for each repository, and it needs one poll of its turn (2 steps).
             if (planned.repositories.length > maxRepositories)
-              throw new Error(
+              throw new PublicError(
                 `The Workspace has ${planned.repositories.length} source repositories. One re-ingestion run handles at most ${maxRepositories}. Remove some source repositories, then start it again.`,
               )
             const reports: ReingestRepositoryReport[] =
@@ -802,13 +831,14 @@ export function defineWorkspaceUpgradeReingest(
                 )
                 .catch((error: unknown) => {
                   if (isWorkflowControlSignal(error)) throw error
+                  logReingestFailure("repository-failed", error)
                   return {
                     status: "failed" as const,
                     runId: null,
                     spendUsd: 0,
                     spendUnknown: false,
                     report: [
-                      `The repository run failed: ${error instanceof Error ? error.message : String(error)}`,
+                      `The repository run failed: ${recordedFailureReason(error)}`,
                     ],
                   }
                 })
@@ -850,10 +880,10 @@ export function defineWorkspaceUpgradeReingest(
             })
           } catch (error) {
             if (isWorkflowControlSignal(error)) throw error
+            logReingestFailure("failed", error, { upgradeKey: key })
             return recordFailure("record-error", {
               to: UPGRADE_STATUSES.failed,
-              failureReason:
-                error instanceof Error ? error.message : String(error),
+              failureReason: recordedFailureReason(error),
             })
           }
         },

@@ -97,6 +97,60 @@ it(
   },
 )
 
+it(
+  "gives a text of ctxpipe when codesearch cannot read the repository",
+  { timeout: 30_000 },
+  async () => {
+    await withFilesWorkspace(async ({ app }) => {
+      let status = 0
+      const failed = () =>
+        HttpResponse.json({ error: "internal-detail" }, { status })
+      const server = setupServer(
+        http.get(`${process.env.CODESEARCH_URL}/:repositoryId/tree`, failed),
+        http.post(
+          `${process.env.CODESEARCH_URL}/:repositoryId/files-query`,
+          failed,
+        ),
+      )
+      server.listen({ onUnhandledFrame: "error" })
+      try {
+        const answers = []
+        for (status of [404, 409, 500])
+          for (const path of ["tree", "blob?path=AGENTS.md"]) {
+            const response = await app.request(
+              `/workspaces/knowledge/files/${path}`,
+            )
+            answers.push([response.status, await response.json()])
+          }
+        const notReady =
+          "This Workspace repository is not ready to read. Try again later."
+        const failure = "Could not read this Workspace repository."
+        expect(answers).toEqual([
+          [
+            404,
+            {
+              error:
+                "The files of this Workspace repository are not available now. Try again later.",
+            },
+          ],
+          [
+            404,
+            {
+              error: "The file or folder is not in this Workspace repository.",
+            },
+          ],
+          [409, { error: notReady }],
+          [409, { error: notReady }],
+          [502, { error: failure }],
+          [502, { error: failure }],
+        ])
+      } finally {
+        server.close()
+      }
+    })
+  },
+)
+
 it.each([
   [
     "published text",

@@ -4,11 +4,12 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 
 import { eq, sql } from "drizzle-orm"
+import { initLogger } from "evlog"
 import { HttpResponse, http } from "msw"
 import { setupServer } from "msw/node"
 import { OpenWorkflow } from "openworkflow"
 import { BackendPostgres } from "openworkflow/postgres"
-import { afterAll, beforeAll, expect, it, vi } from "vitest"
+import { afterAll, beforeAll, expect, it, onTestFinished, vi } from "vitest"
 
 import { cleanupSeededOrg, type SeededOrg, seedOrg } from "../../../test/db.js"
 import { withOrgIdContext } from "../../auth/withAuth.js"
@@ -1303,14 +1304,38 @@ it(
   async () => {
     // The source repository has no remote: ctxpipe cannot read it, which a
     // second run cannot change.
+    // setup-evlog turns evlog off; this test reads the line of the failure.
+    const events: string[] = []
+    initLogger({
+      env: { service: "ctxpipe-backend", environment: "test" },
+      pretty: false,
+      drain: (ctx) => {
+        events.push(JSON.stringify(ctx.event))
+      },
+    })
+    onTestFinished(() => initLogger({ enabled: false }))
     expect(await row(denied)).toMatchObject({ status: "awaiting_operator" })
     expect(await start(denied)).toMatchObject({ kind: "queued" })
     const failed = await settled(denied)
+    // The line has the kind of the error, and no URL and no output of git.
+    await expect
+      .poll(() => events.find((event) => event.includes("tip-failed")))
+      .toBeDefined()
+    expect(events.find((event) => event.includes("tip-failed"))).not.toMatch(
+      /acme\/gone-|ls-remote/,
+    )
     expect(failed).toMatchObject({
       status: "failed",
       upgrade: {
         repositories: [
-          expect.objectContaining({ repository: goneSource, status: "failed" }),
+          expect.objectContaining({
+            repository: goneSource,
+            status: "failed",
+            // A text of ctxpipe, and not the error of git.
+            report: [
+              "ctxpipe cannot read the default branch of the repository. ctxpipe does not know the cause. The log of ctxpipe has more about it.",
+            ],
+          }),
         ],
       },
     })

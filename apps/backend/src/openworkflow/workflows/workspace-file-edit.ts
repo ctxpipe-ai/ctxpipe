@@ -26,6 +26,7 @@ import {
   withWorkspaceWriteContext,
 } from "../../domain/workspaces/write-command.js"
 import { githubRepoFullNameFromWorkspaceUrl } from "../../domain/workspaces/write-status.js"
+import { PublicError } from "../../lib/public-error.js"
 import { persistBoundWriteJob } from "../../models/workspace-write-jobs.js"
 import { persistWriteJobStatus } from "../../models/workspaces.js"
 import { log } from "../../observability/logger.js"
@@ -89,7 +90,7 @@ export const workspaceFileEdit = defineWorkflow(
         )
         const connectionId = revision.remote.connectionId
         if (!repositoryName || !connectionId)
-          throw new Error(
+          throw new PublicError(
             "Workspace writes require a connected GitHub repository",
           )
         const completed = await completedWorkspaceWrite(input, kind, run.id)
@@ -121,7 +122,7 @@ export const workspaceFileEdit = defineWorkflow(
             { name: "refuse-command", retryPolicy: { maximumAttempts: 1 } },
             () => persistWriteJobStatus(input.jobId, "failed"),
           )
-          throw new Error(refusal)
+          throw new PublicError(refusal)
         }
         // Always update writes only the format file. After that write is
         // done and its job is marked, a scan starts the waiting upgrades of
@@ -212,7 +213,7 @@ export const workspaceFileEdit = defineWorkflow(
                             )
                           : null
                       if (content === null)
-                        throw new Error(
+                        throw new PublicError(
                           `${WORKSPACE_FORMAT_PATH} is not valid. ctxpipe cannot change its upgrade setting.`,
                         )
                       return { path: file.path, content }

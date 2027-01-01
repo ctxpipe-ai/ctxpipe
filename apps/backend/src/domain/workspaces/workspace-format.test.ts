@@ -63,6 +63,15 @@ describe("readWorkspaceFormat", () => {
     expect(readWorkspaceFormat(text).kind).toBe("invalid")
   })
 
+  it("gives the line of a file that is not YAML, and the text of the parser apart", () => {
+    const read = readWorkspaceFormat("format: 3\nupgrades: [internal-detail\n")
+    expect(read).toMatchObject({
+      kind: "invalid",
+      error: expect.stringMatching(/^The file is not valid YAML \(line \d\)$/),
+      detail: expect.stringContaining("internal-detail"),
+    })
+  })
+
   it("caches an invalid file as the invalid value", () => {
     expect(workspaceFormatCacheValue(readWorkspaceFormat("format: x\n"))).toBe(
       WORKSPACE_FORMAT_INVALID,
