@@ -559,16 +559,14 @@ function runnerContainer(task: Task) {
 /**
  * The runner exited, and ECS gives all that the checks of the broker read:
  * the exit code and the time of the exit. ECS gives them while it still
- * removes the task (`DEPROVISIONING`): about 11 s after the exit, and about
- * 12 s before `STOPPED` (production, 2027-01-01). The runner is the only
- * container of the task, so no StopTask is necessary. A task with no exit code
- * or no exit time gives its result only at `STOPPED`.
+ * removes the task (`DEPROVISIONING`), before `STOPPED` (ADR-081, "The end of
+ * a run"). The runner is the only container of the task, so no StopTask is
+ * necessary. A task with no exit code or no exit time gives its result only
+ * at `STOPPED`.
  */
 function runnerExited(task: Task): boolean {
-  const runner = runnerContainer(task)
   return (
-    runner?.lastStatus === "STOPPED" &&
-    runner.exitCode !== undefined &&
+    runnerContainer(task)?.exitCode !== undefined &&
     task.executionStoppedAt !== undefined
   )
 }

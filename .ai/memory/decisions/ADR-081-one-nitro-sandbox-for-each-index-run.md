@@ -335,7 +335,12 @@ The S3 requests change a total by less than $1 a month.
 - No index run shares a kernel, a process list, a network or a disk with another run, of the same or of another organization. The rules that guarded the shared container go.
 - Clones never wait for an index job. The 429 stall of 2026-12-05 cannot happen again in this form.
 - C# can index again (the socket ban goes).
-- Each run starts in 25 to 28 s on a warm instance, instead of at once. In production, a warm start takes longer: about 60 s p50, and never less than 41 s (559 warm starts, 21 Dec 2026 to 1 Jan 2027; amended 2027-01-01). The parts, as the median of six tasks: 10.6 s for the placement and the network interface, 0.2 s for the pull, and 48 s for the image copy and the VM start (15 s in the probe). Each start reads and writes about 7 GB on the data volume of the instance, whose limit is 125 MB/s. The cause of the smaller copy in the probe is not known. With m8g, a whole run is still faster than production today (about 60 s against 104 s p50). At today's wall time, about 24% of the runs wait for a new m8g.xlarge: about 90 s more on average (amended 2026-12-11; information only, point 9 in the context).
+- Each run waits for the start of its task, instead of an immediate start. Production, 21 Dec 2026 to 1 Jan 2027 (amended 2027-01-01): a warm start takes about 60 s p50 and never less than 41 s (559 starts), and a whole run takes about 100 s p50. The parts of a warm start, as the median of six tasks:
+  - 10.6 s: the placement and the network interface;
+  - 0.2 s: the image pull;
+  - 48 s: the image copy and the VM start, which ECS does not show apart. Each start reads and writes about 7 GB on the data volume of the instance, whose limit is 125 MB/s;
+  - less than 0.5 s: from the start of the container to the first instruction of the runner. This is a number of the probe, because the runner sends no telemetry.
+- The probe of 2026-12-11 measured a warm start of 25 to 28 s, with 15 s for the image copy and the VM start. The cause of its faster copy is not known. From the probe came the estimates of a whole run of about 60 s with m8g (104 s p50 before the sandbox), and of about 24% of the runs that wait for a new m8g.xlarge, about 90 s more on average (amended 2026-12-11; information only, point 9 in the context).
 - Go and Rust start with an empty cache in each run.
 - Hosted codesearch costs about $213 a month at the expected use and today's wall time, against $61 today (amended 2026-12-11). The m8g.xlarge hours of the runs are most of the difference.
 - A run reaches only the run bucket and the VPC resolver. It sends nothing through the shared NAT instance: the CTO rejected the downloads option (decision 11).
