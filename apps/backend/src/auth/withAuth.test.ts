@@ -110,7 +110,7 @@ function createMockDb(input: {
     referenceId?: string | null
     expiresAt: Date | null
   }>
-  /** The read that finds the connection of a JWT access token. */
+  /** The read that finds the connection of an OAuth access token. */
   connectionRead?: () => Promise<Array<{ id: string }>>
 }) {
   const orgRows = input.orgRows ?? []
@@ -174,7 +174,7 @@ function createMockDb(input: {
             return {
               where: vi.fn(() => ({ limit: vi.fn(async () => []) })),
             }
-          // The connection of a JWT access token is in place.
+          // The connection of an OAuth access token is in place.
           if (table === oauthClients)
             return {
               where: vi.fn(() => ({
