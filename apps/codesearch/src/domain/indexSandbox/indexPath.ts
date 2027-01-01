@@ -3,7 +3,8 @@
  * six INDEX_SANDBOX_* settings for the sandbox path, or none of them for the
  * in-container path of ADR-079. The setting is committed deploy config:
  * hosted selects it with `hosted:indexSandbox.indexPath`, for all
- * organizations at once.
+ * organizations at once. INDEX_SANDBOX_ZOEKT_TASK_FAMILY is optional on the
+ * sandbox path: the task definition of the small image.
  */
 import { ECSClient } from "@aws-sdk/client-ecs"
 
@@ -39,6 +40,8 @@ export function indexSandboxTarget(): IndexSandboxTarget | undefined {
     ecs: new ECSClient({}),
     cluster: setting("INDEX_SANDBOX_CLUSTER"),
     taskDefinition: setting("INDEX_SANDBOX_TASK_FAMILY"),
+    zoektTaskDefinition:
+      process.env.INDEX_SANDBOX_ZOEKT_TASK_FAMILY || undefined,
     capacityProvider: setting("INDEX_SANDBOX_CAPACITY_PROVIDER"),
     subnets: [setting("INDEX_SANDBOX_SUBNET")],
     securityGroups: [setting("INDEX_SANDBOX_SECURITY_GROUP")],
