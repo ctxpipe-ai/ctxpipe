@@ -12,6 +12,7 @@ import {
 } from "../workspaces/tanstack-workspace-chat.js"
 import {
   type WorkspaceChatWireFormat,
+  withUserRunErrors,
   workspaceChatHttpResponse,
   workspaceChatWireFormat,
 } from "../workspaces/workspace-chat-agui.js"
@@ -129,13 +130,19 @@ export function workspaceChatStreamResponse(
     input.wireFormat ?? (request ? workspaceChatWireFormat(request) : "sse")
   const stream = streamTanstackWorkspaceChat(chatInput)
   return workspaceChatHttpResponse(
-    // Only the UI is a person watching; any other caller frees its slot.
-    input.source === "ui"
-      ? stream
-      : stoppingSandboxWhenDone(
-          { orgId: chatInput.orgId, conversationId: chatInput.conversationId },
-          stream,
-        ),
+    withUserRunErrors(
+      // Only the UI is a person watching; any other caller frees its slot.
+      input.source === "ui"
+        ? stream
+        : stoppingSandboxWhenDone(
+            {
+              orgId: chatInput.orgId,
+              conversationId: chatInput.conversationId,
+            },
+            stream,
+          ),
+      chatInput.conversationId,
+    ),
     format,
     request,
   )

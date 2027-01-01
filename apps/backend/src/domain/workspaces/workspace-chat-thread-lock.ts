@@ -5,6 +5,8 @@ import type { MessageStore, RunStore } from "@tanstack/ai-persistence"
 import type { LockStore } from "@tanstack/ai/locks"
 
 class ConversationChangedError extends Error {
+  /** Tells the client stream that the message is for the user. */
+  readonly code = "conversation_changed"
   constructor() {
     super("Conversation changed during another send; reload before retrying")
   }

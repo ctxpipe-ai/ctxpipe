@@ -126,7 +126,7 @@ export function isProtectedDefaultBranchGithubError(error: {
   )
 }
 
-function isGithubRateLimitError(error: {
+export function isGithubRateLimitError(error: {
   status?: number
   message?: string
 }): boolean {

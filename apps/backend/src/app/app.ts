@@ -1,6 +1,4 @@
 import { OpenAPIHono } from "@hono/zod-openapi"
-import { DrizzleQueryError } from "drizzle-orm"
-import { parseError } from "evlog"
 import {
   type BetterAuthInstance,
   createAuthMiddleware,
@@ -9,12 +7,12 @@ import { evlog } from "evlog/hono"
 import { contextStorage, getContext } from "hono/context-storage"
 import { cors } from "hono/cors"
 import type { ContentfulStatusCode } from "hono/utils/http-status"
-import { DatabaseError } from "pg"
 
 import { requestSession } from "../auth/withAuth.js"
 import { parseEnv } from "../config/env.js"
 import { initDb } from "../db/client.js"
 import { httpWideEventMessage } from "../domain/workspaces/opencode-chat-stream.js"
+import { callerError } from "../lib/caller-error.js"
 import { backendOtelMiddleware } from "../observability/http.js"
 import { log } from "../observability/logger.js"
 import { registerAuthRoutes } from "../routes/auth.js"
@@ -136,21 +134,10 @@ export function createApp() {
         error: error instanceof Error ? error.stack : String(error),
       })
     }
-    // The text of a database error has the query and its values: only the log
-    // gets it.
-    if (error instanceof DrizzleQueryError || error instanceof DatabaseError)
-      return c.json({ message: "Internal server error" }, 500)
-    const parsed = parseError(error)
-
-    return c.json(
-      {
-        message: parsed.message,
-        why: parsed.why,
-        fix: parsed.fix,
-        link: parsed.link,
-      },
-      parsed.status as ContentfulStatusCode,
-    )
+    const answer = callerError(error)
+    if (!answer) return c.json({ message: "Internal server error" }, 500)
+    const { status, ...body } = answer
+    return c.json(body, status as ContentfulStatusCode)
   })
 
   // auth

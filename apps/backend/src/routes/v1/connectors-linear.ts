@@ -4,6 +4,7 @@ import type { AppEnv } from "../../app/env.js"
 import { hasOrgAdminOrOwnerRole } from "../../auth/withAuth.js"
 import { directWriteRoute } from "../../auth/write-grant.js"
 import { withOrgDbContext } from "../../db/client.js"
+import { refuseGithubAccess } from "../../lib/caller-error.js"
 import { linearOauthAppSavedInConfig } from "../../lib/connection-config.js"
 import { orgHasAnyGithubConnection } from "../../models/github-installation.js"
 import {
@@ -623,7 +624,7 @@ async function loadLinearScopesFromGit(input: {
       repositoryName: binding.repositoryName,
       githubConnectionId: binding.githubConnectionId,
       pullUrl: binding.pendingConfigPullUrl,
-    })
+    }).catch(refuseGithubAccess)
   }
   if (!branch && input.fallbackToTargetBranch) branch = binding.branch
   if (!branch) return []
@@ -636,7 +637,7 @@ async function loadLinearScopesFromGit(input: {
         repositoryName: binding.repositoryName,
         githubConnectionId: binding.githubConnectionId,
         branch,
-      })
+      }).catch(refuseGithubAccess)
     )?.scopes ?? []
   )
 }

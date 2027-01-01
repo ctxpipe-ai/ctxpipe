@@ -55,6 +55,7 @@ import {
   withDestroyedConversationSandboxes,
 } from "../../domain/workspaces/workspace-sandbox-cleanup.js"
 import { githubRepoFullNameFromWorkspaceUrl } from "../../domain/workspaces/write-status.js"
+import { refuseGithubAccess } from "../../lib/caller-error.js"
 import {
   conversationIdFromIdempotencyKey,
   generateObjectId,
@@ -1460,7 +1461,7 @@ export const conversationRoutes = new OpenAPIHono<AppEnv>()
       env,
       githubConnectionId: revision.remote.connectionId ?? undefined,
       pullNumber: conversation.lastChatPrNumber,
-    })
+    }).catch(refuseGithubAccess)
     const current = await getConversation(conversationId)
     if (
       !state ||

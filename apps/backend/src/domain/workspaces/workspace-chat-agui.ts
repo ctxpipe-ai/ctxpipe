@@ -4,6 +4,76 @@ import {
   toServerSentEventsResponse,
 } from "@tanstack/ai"
 
+import { callerError } from "../../lib/caller-error.js"
+import { log } from "../../observability/logger.js"
+import { maskCredentials } from "./mask-credentials.js"
+
+const CHAT_TURN_FAILED = "The chat turn failed. Send the message again."
+
+/**
+ * The codes of the run errors that our code made for the user. The chat
+ * engine makes a run error from a thrown error and keeps only its message and
+ * its code, so the code tells that the message is ours.
+ */
+const USER_RUN_ERROR_CODES: ReadonlySet<string> = new Set([
+  "chat_refused",
+  "conversation_changed",
+  "empty-answer",
+  "sandbox_capacity",
+])
+
+/** A chat turn that cannot start. Its message is for the user. */
+export class ChatRefusedError extends Error {
+  readonly code = "chat_refused"
+}
+
+/**
+ * The stream that a client gets. An error that our code made for the user
+ * keeps its text, and so does a stop. Each other error (of the database, the
+ * model, the sandbox) gives a general text: its own text goes to the log.
+ */
+export async function* withUserRunErrors(
+  stream: AsyncIterable<StreamChunk>,
+  conversationId: string,
+): AsyncGenerator<StreamChunk> {
+  const logError = (message: string, error?: string) =>
+    log.error({
+      step: "workspace-chat-run-error",
+      conversationId,
+      message: maskCredentials(message),
+      ...(error ? { error: maskCredentials(error) } : {}),
+    })
+  try {
+    for await (const chunk of stream) {
+      if (
+        chunk.type !== "RUN_ERROR" ||
+        (chunk.code && USER_RUN_ERROR_CODES.has(chunk.code))
+      ) {
+        yield chunk
+        continue
+      }
+      const run = { threadId: chunk.threadId, runId: chunk.runId }
+      if (chunk.code === "aborted") {
+        yield workspaceChatRunError("Request aborted", "aborted", run)
+        continue
+      }
+      logError(chunk.message)
+      yield workspaceChatRunError(CHAT_TURN_FAILED, undefined, run)
+    }
+  } catch (error) {
+    if (error instanceof Error && error.name === "AbortError") throw error
+    const code = (error as { code?: unknown } | null)?.code
+    if (typeof code === "string" && USER_RUN_ERROR_CODES.has(code)) throw error
+    const forUser = callerError(error)
+    if (forUser) throw new ChatRefusedError(forUser.message)
+    logError(
+      error instanceof Error ? error.message : String(error),
+      error instanceof Error ? error.stack : undefined,
+    )
+    throw new Error(CHAT_TURN_FAILED)
+  }
+}
+
 const WORKSPACE_CHAT_RENAME_EVENT = "rename-conversation"
 
 export type WorkspaceChatWireFormat = "sse" | "ndjson"
@@ -53,10 +123,16 @@ export function workspaceChatSandboxSetupChunk(
   } as StreamChunk
 }
 
-export function workspaceChatRunError(message: string): StreamChunk {
+export function workspaceChatRunError(
+  message: string,
+  code?: string,
+  run?: { threadId?: string; runId?: string },
+): StreamChunk {
   return {
+    ...run,
     type: "RUN_ERROR",
     message,
+    ...(code ? { code } : {}),
     timestamp: Date.now(),
   } as StreamChunk
 }

@@ -115,6 +115,7 @@ import {
 } from "./sandbox-provider.js"
 import { sandboxAgentImage } from "./workspace-base-providers.js"
 import {
+  ChatRefusedError,
   conversationRenameChunk,
   type WorkspaceChatWireFormat,
   withAnswerRequired,
@@ -441,7 +442,7 @@ async function* streamTanstackWorkspaceChatBody(
   const turn = { ...input, ...resolved, runId: turnId }
   await turn.onUserPersist?.()
   const prepared = await startWorkspaceChat(turn)
-  if (!prepared.ok) throw new Error(prepared.error)
+  if (!prepared.ok) throw new ChatRefusedError(prepared.error)
   // The title starts when the run is accepted (its first event). A rejected
   // run must not spend a model call or rename the conversation.
   let titleStarted = false

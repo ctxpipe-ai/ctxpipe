@@ -4,6 +4,7 @@ import type { AppEnv } from "../../app/env.js"
 import { directWriteRoute } from "../../auth/write-grant.js"
 import { SourceChangeError } from "../../domain/workspace-sources/edit.js"
 import { unlinkWorkspaceRepository } from "../../domain/workspace-sources/service.js"
+import { refuseGithubAccess } from "../../lib/caller-error.js"
 import {
   getWorkspaceBySlug,
   listLinkedRepositories,
@@ -133,7 +134,10 @@ export const workspaceLinkedRoutes = new OpenAPIHono<AppEnv>()
     // An unlink changes the sources config, so it goes by a pull request.
     try {
       return c.json(
-        await unlinkWorkspaceRepository({ workspace, gitUrl: row.gitUrl }),
+        await unlinkWorkspaceRepository({
+          workspace,
+          gitUrl: row.gitUrl,
+        }).catch(refuseGithubAccess),
         200,
       )
     } catch (error) {

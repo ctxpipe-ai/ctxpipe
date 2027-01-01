@@ -4,6 +4,7 @@ import type { AppEnv } from "../../app/env.js"
 import { hasOrgAdminOrOwnerRole } from "../../auth/withAuth.js"
 import { directWriteRoute } from "../../auth/write-grant.js"
 import { withOrgDbContext } from "../../db/client.js"
+import { refuseGithubAccess } from "../../lib/caller-error.js"
 import {
   envHasPagerdutyOAuthApp,
   resolvePagerdutyOAuthAppCreds,
@@ -596,7 +597,7 @@ async function loadPagerdutyServicesFromGit(input: {
       repositoryName: binding.repositoryName,
       githubConnectionId: binding.githubConnectionId,
       pullUrl: binding.pendingConfigPullUrl,
-    })
+    }).catch(refuseGithubAccess)
   }
   if (!branch && input.fallbackToTargetBranch) branch = binding.branch
   if (!branch) return []
@@ -609,7 +610,7 @@ async function loadPagerdutyServicesFromGit(input: {
         repositoryName: binding.repositoryName,
         githubConnectionId: binding.githubConnectionId,
         branch,
-      })
+      }).catch(refuseGithubAccess)
     )?.services ?? []
   )
 }

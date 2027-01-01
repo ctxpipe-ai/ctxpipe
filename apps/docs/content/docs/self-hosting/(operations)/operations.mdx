@@ -328,6 +328,14 @@ clones the repository again while a new base builds.
 - Check the backend and worker logs for refused ECS calls. A service control
   policy of your organization can refuse `ecs:RunTask`.
 
+### An answer has only a general error text
+
+- "Internal server error" and "The chat turn failed. Send the message again."
+  tell the user that something failed. The cause is in the
+  [backend log](#logs), at the time of the request.
+- For a chat turn, look for the step `workspace-chat-run-error`. Its message is
+  the error of the model provider, the sandbox or the database.
+
 ### App loads but sign-in fails
 
 - Confirm `AUTH_BASE_URL` matches the browser origin.
