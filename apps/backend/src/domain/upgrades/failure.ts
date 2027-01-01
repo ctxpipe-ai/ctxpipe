@@ -1,4 +1,4 @@
-import { isPublicError } from "../../lib/public-error.js"
+import { PublicError } from "../../lib/public-error.js"
 
 /**
  * The class of a failed upgrade, for the failure card (CTX-895). The card
@@ -194,6 +194,18 @@ const UNKNOWN_FAILURE_TEXT =
 export function knownFailureText(text: string): string {
   const lower = text.toLowerCase()
   return RULES.find((r) => r.match.test(lower))?.text ?? UNKNOWN_FAILURE_TEXT
+}
+
+/**
+ * True for a `PublicError`, also when a workflow step failed with it: the step
+ * gives a new error with the same message and the first error as its cause,
+ * and a replay keeps only the name of that cause.
+ */
+function isPublicError(error: unknown): error is Error {
+  const named = (value: unknown) =>
+    value instanceof PublicError ||
+    (value instanceof Error && value.name === "PublicError")
+  return named(error) || (error instanceof Error && named(error.cause))
 }
 
 /**
