@@ -1,0 +1,103 @@
+{
+  "failures": [],
+  "tasks": [
+    {
+      "attachments": [
+        {
+          "details": [
+            {
+              "name": "subnetId",
+              "value": "subnet-0aa"
+            },
+            {
+              "name": "networkInterfaceId",
+              "value": "eni-0cc"
+            },
+            {
+              "name": "macAddress",
+              "value": "02:00:00:00:00:06"
+            },
+            {
+              "name": "privateDnsName",
+              "value": "ip-10-0-0-16.us-west-2.compute.internal"
+            },
+            {
+              "name": "privateIPv4Address",
+              "value": "10.0.0.16"
+            }
+          ],
+          "id": "00000000-0000-4000-8000-000000000006",
+          "status": "DELETED",
+          "type": "ElasticNetworkInterface"
+        }
+      ],
+      "attributes": [
+        {
+          "name": "ecs.cpu-architecture",
+          "value": "arm64"
+        }
+      ],
+      "availabilityZone": "us-west-2a",
+      "capacityProviderName": "index-runs-nitro",
+      "clusterArn": "arn:aws:ecs:us-west-2:000000000000:cluster/index-runs",
+      "connectivity": "CONNECTED",
+      "connectivityAt": 1798803261.363,
+      "containerInstanceArn": "arn:aws:ecs:us-west-2:000000000000:container-instance/index-runs/00000000000000000000000000000104",
+      "containers": [
+        {
+          "containerArn": "arn:aws:ecs:us-west-2:000000000000:container/index-runs/00000000000000000000000000000006/00000000-0000-4000-8000-000000000006",
+          "cpu": "0",
+          "exitCode": 0,
+          "healthStatus": "UNKNOWN",
+          "image": "000000000000.dkr.ecr.us-west-2.amazonaws.com/codesearch:test",
+          "imageDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+          "lastStatus": "STOPPED",
+          "name": "runner",
+          "networkInterfaces": [
+            {
+              "attachmentId": "00000000-0000-4000-8000-000000000006",
+              "privateIpv4Address": "10.0.0.16"
+            }
+          ],
+          "runtimeId": "00000000000000000000000000000006-1942098651",
+          "taskArn": "arn:aws:ecs:us-west-2:000000000000:task/index-runs/00000000000000000000000000000006"
+        }
+      ],
+      "cpu": "2048",
+      "createdAt": 1798803261.363,
+      "desiredStatus": "STOPPED",
+      "enableExecuteCommand": false,
+      "executionStoppedAt": 1798803318.821,
+      "group": "family:index-run",
+      "healthStatus": "UNKNOWN",
+      "lastStatus": "DEPROVISIONING",
+      "launchType": "MANAGED_INSTANCES",
+      "memory": "6144",
+      "overrides": {
+        "containerOverrides": [
+          {
+            "environment": [
+              {
+                "name": "INDEX_RUN_CONFIG_URL",
+                "value": "https://example.invalid/config"
+              }
+            ],
+            "name": "runner"
+          }
+        ]
+      },
+      "pullStartedAt": 1798803270.625,
+      "pullStoppedAt": 1798803271.186,
+      "startedAt": 1798803312.524,
+      "stopCode": "EssentialContainerExited",
+      "stoppedReason": "Essential container in task exited",
+      "stoppingAt": 1798803329.775,
+      "taskArn": "arn:aws:ecs:us-west-2:000000000000:task/index-runs/00000000000000000000000000000006",
+      "taskDefinitionArn": "arn:aws:ecs:us-west-2:000000000000:task-definition/index-run:4",
+      "trustedExecutionSummary": {
+        "isolationMode": "ISOLATED_SANDBOX"
+      },
+      "version": 4
+    }
+  ]
+}

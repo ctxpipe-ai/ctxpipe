@@ -109,6 +109,11 @@ type TaskState =
   | "exit0"
   | "exit0WarmInstance"
   | "exit0NewInstance"
+  | "exitedWhileRemoved"
+  | "exitedLateWhileRemoved"
+  | "exit1WhileRemoved"
+  | "noExitCodeWhileRemoved"
+  | "noExitTimeWhileRemoved"
   | "exit3"
   | "exit1"
   | "exit4"
@@ -307,6 +312,9 @@ beforeAll(async () => {
   stopTaskAnswer = await recording("stoptask")
   const exit0 = await recording("describetasks-exit0")
   const exit4 = await recording("describetasks-exit4")
+  const exitedWhileRemoved = await recording(
+    "describetasks-exit0-deprovisioning",
+  )
   const noCapacity = await recording(
     "describetasks-failed-to-start-no-capacity",
   )
@@ -340,6 +348,23 @@ beforeAll(async () => {
     // start on a new instance.
     exit0WarmInstance: await recording("describetasks-exit0-warm-instance"),
     exit0NewInstance: await recording("describetasks-exit0-new-instance"),
+    // Recorded on Managed Instances (2027-01-01, production): the runner
+    // exited with 0, and ECS still removes the task (`DEPROVISIONING`).
+    exitedWhileRemoved,
+    // Made by hand from that recording: an exit after the deadline, exit
+    // code 1, no exit code, and no exit time.
+    exitedLateWhileRemoved: late(exitedWhileRemoved),
+    exit1WhileRemoved: edited(
+      exitedWhileRemoved,
+      /"exitCode":0/,
+      '"exitCode":1',
+    ),
+    noExitCodeWhileRemoved: edited(exitedWhileRemoved, /"exitCode":0,/, ""),
+    noExitTimeWhileRemoved: edited(
+      exitedWhileRemoved,
+      /"executionStoppedAt":[0-9.]+,/,
+      "",
+    ),
     noCapacity,
     // Made by hand: a reason that holds a capacity code only inside a word.
     nearMiss: JSON.parse(
@@ -360,6 +385,14 @@ beforeAll(async () => {
     ) as Recorded,
   }
 })
+
+/** The answer with one edit of its JSON, which must change it. */
+function edited(answer: Recorded, part: RegExp, value: string): Recorded {
+  const before = JSON.stringify(answer)
+  const after = before.replace(part, value)
+  if (after === before) throw new Error(`no ${part} in the recorded answer`)
+  return JSON.parse(after) as Recorded
+}
 
 function late(answer: Recorded): Recorded {
   return JSON.parse(
@@ -737,6 +770,52 @@ describe("runIndexSandbox", () => {
     }
     await expect(run()).rejects.toThrow(/exit code 1/)
     expect(await s3Server.keys()).toEqual([])
+  })
+
+  describe("a runner that exited while ECS still removes its task", () => {
+    /** An honest runner whose task then stays in `state`. */
+    const exitsIn = (state: TaskState) => {
+      runner = async (configUrl, runTask) => {
+        await honestRunner(configUrl, runTask)
+        runTask.state = state
+      }
+    }
+
+    it("installs the output at once, and does not stop the task", async () => {
+      // The task never gets to STOPPED: a broker that waits for it times out.
+      exitsIn("exitedWhileRemoved")
+      const result = await run()
+      if (result.status !== "done") throw new Error(result.status)
+      expect(result.files.zoektShards).toHaveLength(1)
+      expect(Object.keys(result.files.scip)).toEqual(["go"])
+      expect(stopTaskBodies).toEqual([])
+      expect(await s3Server.keys()).toEqual([])
+    })
+
+    it("fails on another exit code, and installs nothing", async () => {
+      exitsIn("exit1WhileRemoved")
+      await expect(run()).rejects.toThrow(/exit code 1/)
+      expect(await readdir(root)).not.toContain(`output-${outputCount}`)
+      expect(await s3Server.keys()).toEqual([])
+    })
+
+    it("is a timeout when it exited after the deadline, and installs nothing", async () => {
+      exitsIn("exitedLateWhileRemoved")
+      expect((await run()).status).toBe("timeout")
+      expect(await readdir(root)).not.toContain(`output-${outputCount}`)
+      expect(await s3Server.keys()).toEqual([])
+    })
+
+    it.each(["noExitCodeWhileRemoved", "noExitTimeWhileRemoved"] as const)(
+      "waits on, and installs nothing, while ECS does not give the whole exit (%s)",
+      async (state) => {
+        exitsIn(state)
+        expect((await run({ runMs: 1_500 })).status).toBe("timeout")
+        expect(stopTaskBodies).toHaveLength(1)
+        expect(await readdir(root)).not.toContain(`output-${outputCount}`)
+        expect(await s3Server.keys()).toEqual([])
+      },
+    )
   })
 
   it("refuses output that fails the strict reader", async () => {
