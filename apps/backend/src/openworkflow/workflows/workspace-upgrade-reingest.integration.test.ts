@@ -1310,7 +1310,14 @@ it(
       status: "failed",
       upgrade: {
         repositories: [
-          expect.objectContaining({ repository: goneSource, status: "failed" }),
+          expect.objectContaining({
+            repository: goneSource,
+            status: "failed",
+            // A text of ctxpipe, and not the error of git.
+            report: [
+              "ctxpipe cannot read the default branch of the repository. ctxpipe does not know the cause. The log of ctxpipe has the error.",
+            ],
+          }),
         ],
       },
     })

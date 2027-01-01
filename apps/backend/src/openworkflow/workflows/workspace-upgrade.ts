@@ -9,7 +9,10 @@ import {
   buildUpgradeCommits,
   upgradePullRequestText,
 } from "../../domain/upgrades/build-commits.js"
-import { recordedFailureReason } from "../../domain/upgrades/failure.js"
+import {
+  knownFailureText,
+  recordedFailureReason,
+} from "../../domain/upgrades/failure.js"
 import {
   pushUpgradeBranch,
   UpgradeWriteAccessError,
@@ -144,6 +147,7 @@ async function buildAndPushUpgrade(input: {
   if (read.kind === "invalid")
     throw new PublicError(
       `${WORKSPACE_FORMAT_PATH} is not valid: ${read.error}`,
+      { cause: read.detail },
     )
   if (read.format >= input.targetFormat || read.format > CODE_FORMAT)
     return { kind: "current", format: read.format }
@@ -386,7 +390,7 @@ export function defineWorkspaceUpgrade(steps: readonly GitUpgradeStep[]) {
                   upgradeKey: key,
                 })
                 return finish(UPGRADE_STATUSES.failed, {
-                  failureReason: pull.reason,
+                  failureReason: `GitHub refused the upgrade pull request. ${knownFailureText(pull.reason)}`,
                 })
               }
               return finish(UPGRADE_STATUSES.pr_open, {

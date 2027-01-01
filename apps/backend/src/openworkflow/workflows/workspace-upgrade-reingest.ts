@@ -16,6 +16,7 @@ import {
   upgradeJobId,
 } from "../../domain/upgrades/registry.js"
 import {
+  INGESTION_RUN_GONE,
   ingestionRunSpend,
   ingestionRunState,
   isReingestUpgradeKey,
@@ -188,7 +189,7 @@ export function runReport(
       report: [
         state.status === "canceled"
           ? "The ingestion run was canceled."
-          : `The ingestion run failed: ${knownFailureText(state.error ?? "")}`,
+          : `The ingestion run failed: ${state.error === INGESTION_RUN_GONE ? state.error : knownFailureText(state.error ?? "")}`,
       ],
     }
   const output = runOutputSchema.safeParse(state.output)
@@ -295,6 +296,11 @@ export function defineWorkspaceUpgradeReingestRepository(
             const spend = await ingestionRunSpend(runId)
             const spendUsd = spend.usd
             const spendUnknown = spend.unknown
+            if (state.done && state.status === "failed")
+              getLogger().error(new Error(state.error ?? "no reason given"), {
+                step: "workspace-upgrade-reingest.ingestion-failed",
+                ingestionRunId: runId,
+              })
             if (state.done)
               return {
                 ...runReport(state, input.workspaceId),
@@ -364,21 +370,15 @@ const plannedSchema = z.union([
 
 /**
  * The reason of a failed tip read, for the report: the rule that refused a
- * plain git URL (with the protocol rule), or the last line that git wrote (at most 300 characters).
- * Git writes no credential there: a token goes in the environment, not in
- * the URL.
+ * plain git URL (with the protocol rule), the refused access, or the text of
+ * ctxpipe for any other error. The log has the error.
  */
 function tipErrorText(error: unknown): string {
   if (error instanceof PlainGitUrlError) return plainGitRefusalReason(error)
-  const stderr = String((error as { stderr?: unknown }).stderr ?? "")
-  const line =
-    stderr
-      .split("\n")
-      .map((part) => part.trim())
-      .filter(Boolean)
-      .at(-1) ??
-    (error instanceof Error ? error.message.split("\n")[0] : String(error))
-  return (line ?? "").slice(0, 300)
+  getLogger().error(error instanceof Error ? error : new Error(String(error)), {
+    step: "workspace-upgrade-reingest.tip-failed",
+  })
+  return recordedFailureReason(error)
 }
 
 /**
@@ -805,6 +805,10 @@ export function defineWorkspaceUpgradeReingest(
                 )
                 .catch((error: unknown) => {
                   if (isWorkflowControlSignal(error)) throw error
+                  getLogger().error(
+                    error instanceof Error ? error : new Error(String(error)),
+                    { step: "workspace-upgrade-reingest.repository-failed" },
+                  )
                   return {
                     status: "failed" as const,
                     runId: null,

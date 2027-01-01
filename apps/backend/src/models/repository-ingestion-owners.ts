@@ -1,7 +1,10 @@
 import { sql } from "drizzle-orm"
 
 import type { Db } from "../db/client.js"
-import { userFacingIndexingError } from "../lib/memoryFitError.js"
+import {
+  INGESTION_CANCELED_MESSAGE,
+  userFacingIndexingError,
+} from "../lib/memoryFitError.js"
 import { openWorkflowNamespaceId } from "../openworkflow/namespace.js"
 import type { RepositoryWithSearch } from "./repositories.js"
 
@@ -65,7 +68,7 @@ export async function projectRepositoryIngestionOwners(
       indexingError: userFacingIndexingError(
         owner.error?.message ??
           (owner.status === "canceled"
-            ? "Repository ingestion canceled"
+            ? INGESTION_CANCELED_MESSAGE
             : "Repository ingestion failed"),
       ).slice(0, 500),
       indexingFailedAt: owner.finishedAt

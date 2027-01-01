@@ -1,5 +1,4 @@
 import type { Env } from "../../config/env.js"
-import { PublicError } from "../../lib/public-error.js"
 import { getRepoWriteCloneToken } from "../../models/github-installation.js"
 import { gitRemoteEnvironment } from "../../services/git/clone-tree.js"
 import {
@@ -20,7 +19,7 @@ import {
 import { UPGRADE_BRANCH_PREFIX } from "./registry.js"
 
 /** GitHub refused the push of the upgrade branch. The reason is for the operator. */
-export class UpgradeWriteAccessError extends PublicError {
+export class UpgradeWriteAccessError extends Error {
   constructor(readonly reason: string) {
     super(reason)
   }
@@ -76,7 +75,7 @@ export async function pushUpgradeBranch(input: {
           })
         ).length
       )
-        throw new PublicError(
+        throw new Error(
           "The upgrade changes files outside the Workspace root folder",
         )
       await nativeGit(

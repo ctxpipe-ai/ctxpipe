@@ -1,12 +1,11 @@
 import { describe, expect, it } from "vitest"
 
 import { PublicError } from "../../lib/public-error.js"
+import { GIT_REMOTE_ACCESS_MESSAGES } from "../../services/git/clone-tree.js"
 import {
   classifyUpgradeFailure,
   isTemporaryFailure,
-  knownFailureText,
   recordedFailureReason,
-  RULES,
   safeFailureSummary,
 } from "./failure.js"
 
@@ -214,28 +213,38 @@ describe("recordedFailureReason", () => {
     ).toBe("The Workspace is gone")
   })
 
-  it("keeps the class of any other error, and not its text", () => {
-    for (const [message, code] of [
-      ["fatal: Authentication failed for internal-detail", "source_access"],
-      ["429 from the provider: internal-detail", "model"],
-      ["spawn git EAGAIN internal-detail", "server_busy"],
-      ["Failed query: select internal-detail", "unknown"],
-    ]) {
-      const failureReason = recordedFailureReason(new Error(message))
-      expect(failureReason).not.toContain("internal-detail")
-      expect(
-        classifyUpgradeFailure({ status: "failed", failureReason }),
-      ).toMatchObject({ code })
-    }
+  it("keeps the text about a repository that refuses the access", () => {
+    expect(
+      recordedFailureReason(new Error(GIT_REMOTE_ACCESS_MESSAGES.denied)),
+    ).toBe(GIT_REMOTE_ACCESS_MESSAGES.denied)
   })
 
-  it("gives each class a text that is in that class", () => {
-    for (const rule of RULES.filter((r) => r.text)) {
-      expect(knownFailureText(rule.text ?? "")).toBe(rule.text)
-      const first = RULES.find((r) =>
-        r.match.test((rule.text ?? "").toLowerCase()),
-      )
-      expect(first).toBe(rule)
-    }
+  // A raw error, and the class that it had before its text was replaced.
+  it.each([
+    ["spawn git EAGAIN", "server_busy", null],
+    ["fatal: Authentication failed", "source_access", "read_source"],
+    [
+      "Resource not accessible by integration",
+      "workspace_write_access",
+      "publish",
+    ],
+    ["the sandbox exited", "sandbox", "ingest"],
+    ["the semantic merge stopped", "publish_conflict", "publish"],
+    ["429 from the provider", "model", "ingest"],
+    ["stdout maxBuffer length exceeded", "repository_too_large", null],
+    ["git fetch did not finish in the time", "timeout", null],
+    ["the step did not finish in the time", "timeout", "ingest"],
+    ["Failed query: select 1", "unknown", null],
+    ["the editor could not start a process", "unknown", null],
+  ])("keeps the class of %j, and not its text", (message, code, step) => {
+    const before = { status: "failed", failureReason: message }
+    const failureReason = recordedFailureReason(
+      new Error(`${message} internal-detail`),
+    )
+    expect(failureReason).not.toContain("internal-detail")
+    expect(classifyUpgradeFailure(before)).toMatchObject({ code, step })
+    const after = { status: "failed", failureReason }
+    expect(classifyUpgradeFailure(after)).toMatchObject({ code, step })
+    expect(isTemporaryFailure(after)).toBe(isTemporaryFailure(before))
   })
 })

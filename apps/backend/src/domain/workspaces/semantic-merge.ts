@@ -236,6 +236,9 @@ function resolvesExactly(
   )
 }
 
+/** The text that the user sees for a {@link SemanticResolveError}. */
+export const SEMANTIC_MERGE_FAILED = "The semantic merge failed."
+
 /** The merge model gave no usable resolution (timeout, size, schema, or refusal). */
 export class SemanticResolveError extends Error {
   constructor(message: string) {

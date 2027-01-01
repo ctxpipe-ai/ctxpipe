@@ -503,6 +503,9 @@ export function reingestBlock(input: {
   return null
 }
 
+/** The error of an ingestion run that is not in the database. The report shows it. */
+export const INGESTION_RUN_GONE = "The ingestion run is gone."
+
 /** The state of one ingestion v2 run. */
 export async function ingestionRunState(runId: string): Promise<
   | { done: false }
@@ -527,7 +530,7 @@ export async function ingestionRunState(runId: string): Promise<
       done: true,
       status: "failed",
       output: null,
-      error: "The ingestion run is gone.",
+      error: INGESTION_RUN_GONE,
     }
   if (["pending", "running", "sleeping"].includes(row.status))
     return { done: false }

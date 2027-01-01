@@ -1,4 +1,4 @@
-import { PublicError } from "../../lib/public-error.js"
+import { GIT_REMOTE_ACCESS_MESSAGES } from "../../services/git/clone-tree.js"
 
 /**
  * The class of a failed upgrade, for the failure card (CTX-895). The card
@@ -57,14 +57,13 @@ type FailureInput = {
  * A long wait for a turn or for a run is not temporary: the other ingestion
  * run of the source, or the slow run, still runs.
  */
-export const RULES: Array<{
+const RULES: Array<{
   code: UpgradeFailureCode
   step: UpgradeFailureStep | null
   match: RegExp
   /**
    * What a failure of this class shows when its own text is not ours. The
-   * text matches its own rule. The lines of a failed ingest step are ours
-   * already, so those rules have none.
+   * text matches its own rule. A rule whose lines are all ours has none.
    */
   text?: string
   temporary?: true
@@ -95,7 +94,7 @@ export const RULES: Array<{
     code: "server_busy",
     step: null,
     match:
-      /spawn \S+ (?:eagain|enomem|emfile|enfile)\b|could not start a process/,
+      /spawn \S+ (?:eagain|enomem|emfile|enfile)\b|the server could not start a process: it runs too many processes, or it has too little memory/,
     text: "The server could not start a process: it runs too many processes, or it has too little memory.",
     temporary: true,
   },
@@ -103,7 +102,6 @@ export const RULES: Array<{
     code: "too_many_sources",
     step: "plan",
     match: /one re-ingestion run handles at most/,
-    text: "The Workspace has more source repositories than one re-ingestion run handles at most.",
   },
   {
     code: "source_access",
@@ -151,7 +149,6 @@ export const RULES: Array<{
     code: "timeout",
     step: "wait",
     match: /waited too long for its turn/,
-    text: "The run waited too long for its turn.",
   },
   // A Git command on a large repository (CTX-933).
   {
@@ -186,8 +183,13 @@ export function safeFailureSummary(text: string): string {
   return clean.length > 240 ? `${clean.slice(0, 239)}…` : clean
 }
 
-/** The text of ctxpipe for an error text that it did not write for the user. */
+/**
+ * The text of ctxpipe for an error text that can be of another program. The
+ * text about a repository that refuses the access stays: it has the fix.
+ */
 export function knownFailureText(text: string): string {
+  if (Object.values<string>(GIT_REMOTE_ACCESS_MESSAGES).includes(text))
+    return text
   const lower = text.toLowerCase()
   return (
     RULES.find((r) => r.match.test(lower))?.text ??
@@ -202,8 +204,7 @@ export function knownFailureText(text: string): string {
  */
 function isPublicError(error: unknown): error is Error {
   const named = (value: unknown) =>
-    value instanceof PublicError ||
-    (value instanceof Error && value.name === "PublicError")
+    value instanceof Error && value.name === "PublicError"
   return named(error) || (error instanceof Error && named(error.cause))
 }
 

@@ -1,3 +1,4 @@
+import { REPOSITORY_GONE_MESSAGE } from "../domain/codeIngestion/repositoryGone.js"
 import { GIT_REMOTE_ACCESS_MESSAGES } from "../services/git/clone-tree.js"
 
 /** User-visible copy when codesearch ingest hits a cgroup/OOM kill. */
@@ -61,11 +62,13 @@ export function isCodesearchTaskDeath(error: unknown): boolean {
   return false
 }
 
+export const INGESTION_CANCELED_MESSAGE = "Repository ingestion canceled"
+
 /** The texts of a failed index run that ctxpipe wrote for the user. */
 const KNOWN_INDEXING_ERRORS: ReadonlySet<string> = new Set([
   ...Object.values(GIT_REMOTE_ACCESS_MESSAGES),
-  "Repository not found or access denied",
-  "Repository ingestion canceled",
+  REPOSITORY_GONE_MESSAGE,
+  INGESTION_CANCELED_MESSAGE,
 ])
 
 /**

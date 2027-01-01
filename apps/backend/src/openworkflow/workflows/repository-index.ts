@@ -365,7 +365,7 @@ export const repositoryIndex = defineWorkflow(
                 // only through the plain git remote that this attempt
                 // checks: the stored URL must obey the plain git rules of
                 // the deployment mode (CTX-815). A refused URL fails the
-                // index with the rule.
+                // index, and the log has the rule.
                 { plainGit: await checkedPlainGitRemote(repository.gitUrl) }),
             targetHash: input.targetHash,
             fromHash: input.fromHash,
