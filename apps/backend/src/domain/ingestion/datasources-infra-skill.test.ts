@@ -107,6 +107,10 @@ type Result = {
  * that root, when the test gives no `--roots`. The map has only `.` else.
  */
 function run(dir: string, ...args: string[]) {
+  return runScript(SCRIPT, dir, ...args)
+}
+
+function runScript(script: string, dir: string, ...args: string[]) {
   const at = args.indexOf("--path")
   const path = at === -1 ? "." : (args[at + 1] ?? ".")
   const rest = args.filter((_, i) => at === -1 || (i !== at && i !== at + 1))
@@ -115,7 +119,7 @@ function run(dir: string, ...args: string[]) {
   const result = spawnSync(
     process.execPath,
     [
-      SCRIPT,
+      script,
       "--source",
       dir,
       "--source-url",
@@ -166,17 +170,58 @@ function rootsFileOf(path: string): string {
   return file
 }
 
+/**
+ * The entries of each root over all the pages of the finder (CTX-1312). After
+ * each page, the writer gets a plan that decides its ids and writes no store.
+ */
+function findRoots(dir: string, ...args: string[]): Result[] {
+  const at = args.indexOf("--root")
+  const root = at === -1 ? stepRootOf() : (args[at + 1] ?? "")
+  const step = at === -1 ? [...args, "--root", root] : args
+  const planFile = join(root, "plan.json")
+  const roots = new Map<string, Result>()
+  let cursor = 0
+  for (let more = true; more;) {
+    const result = run(dir, ...step)
+    expect(result.status, result.stderr).toBe(0)
+    const found = JSON.parse(result.stdout) as {
+      page: string[]
+      roots: Result[]
+    }
+    for (const entry of found.roots) {
+      const same = roots.get(entry.root)
+      same?.stores.push(...entry.stores)
+      same?.infrastructure.push(...entry.infrastructure)
+      if (!same) roots.set(entry.root, entry)
+    }
+    if (!found.page.length) break
+    writeFileSync(planFile, JSON.stringify({ items: [], done: found.page }))
+    const writer = join(dirname(SCRIPT), "write-stores.mjs")
+    const wrote = runScript(writer, dir, ...step, "--plan", planFile)
+    expect(wrote.status, wrote.stderr).toBe(0)
+    const patch = JSON.parse(
+      readFileSync(join(root, "out", "patch.json"), "utf8"),
+    ) as { more?: boolean; cursor: { at: number } }
+    // A cursor that does not move fails the test.
+    expect(patch.cursor.at).toBeGreaterThan(cursor)
+    cursor = patch.cursor.at
+    more = patch.more === true
+  }
+  return [...roots.values()]
+}
+
 /** The result entry of one root: `--path <root>`, else `.`. */
 function find(dir: string, ...args: string[]): Result {
-  const result = run(dir, ...args)
-  expect(result.status, result.stderr).toBe(0)
   const at = args.indexOf("--path")
   const path = at === -1 ? "." : args[at + 1]
   // A root with nothing that waits is not in the list.
   return (
-    (JSON.parse(result.stdout) as { roots: Result[] }).roots.find(
-      (r) => r.root === path,
-    ) ?? { root: path ?? ".", stores: [], infrastructure: [], skipped: [] }
+    findRoots(dir, ...args).find((r) => r.root === path) ?? {
+      root: path ?? ".",
+      stores: [],
+      infrastructure: [],
+      skipped: [],
+    }
   )
 }
 
@@ -453,14 +498,9 @@ describe("find-stores script", () => {
         ],
       }),
     )
-    const result = run(dir, "--roots", rootsFile)
-    expect(result.status, result.stderr).toBe(0)
-    const parsed = JSON.parse(result.stdout) as {
-      roots: Result[]
-      skipped: unknown[]
-    }
-    expect(parsed.roots.map((r) => r.root)).toEqual([".", "apps/api"])
-    expect(parsed.roots[1]).toEqual(find(dir, "--path", "apps/api"))
+    const roots = findRoots(dir, "--roots", rootsFile)
+    expect(roots.map((r) => r.root)).toEqual([".", "apps/api"])
+    expect(roots[1]).toEqual(find(dir, "--path", "apps/api"))
   })
 
   it("reads the source once in the repository-wide step, not once for each root", () => {
@@ -586,9 +626,7 @@ describe("find-stores script", () => {
           reason: "A root path has characters that the script does not quote",
         },
       ],
-      done: 0,
-      waiting: 0,
-      more: false,
+      page: [],
     })
   })
 
@@ -1031,9 +1069,7 @@ describe("datasources-infra skill in a step", () => {
   }
   /** The finder output in a step: only the entries that wait. */
   type Found = {
-    done: number
-    waiting: number
-    more: boolean
+    page: string[]
     roots: Result[]
   }
   /** The `<id> <root>` pairs that the finder lists. */
@@ -1077,7 +1113,7 @@ describe("datasources-infra skill in a step", () => {
       }),
     )
     /** The step inputs at `base`: the index, step.json, and an empty output. */
-    const prepare = async () => {
+    const prepare = async (cursorAt = 0) => {
       await writeStepIndex({
         root,
         workspaceId: WORKSPACE_ID,
@@ -1087,7 +1123,11 @@ describe("datasources-infra skill in a step", () => {
       })
       writeFileSync(
         join(root, "step.json"),
-        JSON.stringify({ workspaceId: WORKSPACE_ID, baseCommit: base }),
+        JSON.stringify({
+          workspaceId: WORKSPACE_ID,
+          baseCommit: base,
+          cursorAt,
+        }),
       )
       rmSync(join(root, "out"), { recursive: true, force: true })
       mkdirSync(join(root, "out", "files"), { recursive: true })
@@ -1152,9 +1192,9 @@ describe("datasources-infra skill in a step", () => {
           linkableRepositories: [SOURCE_URL],
         }),
       /** Commit a validated tree as the base of the next page. */
-      async advance(tree: string) {
+      async advance(tree: string, cursorAt?: number) {
         base = git(contextDir, "commit-tree", tree, "-p", base, "-m", "page")
-        await prepare()
+        await prepare(cursorAt)
       },
       show: (tree: string, path: string) =>
         git(contextDir, "show", `${tree}:${path}`),
@@ -1212,17 +1252,17 @@ describe("datasources-infra skill in a step", () => {
       ],
     })
     expect(out.skipped).toEqual([])
-    expect(out.more).toBe(false)
+    expect(out.more).toBe(true)
     expect(out.ops.map((o) => `${o.op} ${o.path}`)).toEqual([
       "create knowledge/databases/postgresql-for-orders.md",
       "create knowledge/infrastructure/docker.md",
       "update knowledge/services/api.md",
     ])
-    // Two of the four pairs of an id and a root are done; the model planned
-    // no other. The finder now lists only the two that wait.
-    expect(s.patch().cursor).toEqual({ at: 2 })
+    // Two of the four pairs of an id and a root are done; the model decided
+    // no other. The cursor stays at Redis, the second id, and the finder now
+    // lists only the two that wait.
+    expect(s.patch().cursor).toEqual({ at: 1 })
     const next = s.found()
-    expect(next).toMatchObject({ done: 2, waiting: 2, more: false })
     expect(pairs(next)).toEqual([
       "Database:redis .",
       "Infrastructure:docker-compose .",
@@ -1230,7 +1270,7 @@ describe("datasources-infra skill in a step", () => {
 
     const result = await s.validate()
     expect(result.rejections).toEqual([])
-    expect(result.cursorAt).toBe(2)
+    expect(result.cursorAt).toBe(1)
     const db = s.show(
       result.tree,
       "knowledge/databases/postgresql-for-orders.md",
@@ -1510,9 +1550,18 @@ describe("datasources-infra skill in a step", () => {
     const s = await step(files, {}, roots)
     const first = s.found()
     expect(JSON.stringify(first).length).toBeLessThanOrEqual(130 * 1024)
-    expect(first).toMatchObject({ done: 0, waiting: 600, more: true })
-    expect(pairs(first).length).toBeLessThan(450)
+    const listed = pairs(first).length
+    expect(listed).toBeLessThan(300)
+    expect(first.page).toEqual(["Database:postgres"])
     expect(s.count()).toEqual({ count: 600 })
+
+    // The model declines the store for each listed root. The cursor moves past
+    // these roots only, and the next list starts inside the id (CTX-1312).
+    s.write({ items: [], done: first.page })
+    expect(s.at()).toBe(listed)
+    expect(pairs(s.found())).toContain(
+      `Database:postgres ${Object.keys(roots)[listed]}`,
+    )
 
     // The model writes the PostgreSQL store for each root. Then the next run
     // lists only the Docker entries, which wait.
@@ -1531,7 +1580,6 @@ describe("datasources-infra skill in a step", () => {
     })
     expect(s.at()).toBe(300)
     const next = s.found()
-    expect(next).toMatchObject({ done: 300, waiting: 300, more: false })
     expect(new Set(pairs(next).map((p) => p.split(" ")[0]))).toEqual(
       new Set(["Infrastructure:docker"]),
     )
@@ -1566,7 +1614,7 @@ describe("datasources-infra skill in a step", () => {
     // path; no line of the file is dropped.
     expect(out.skipped.filter((k) => k.path !== null)).toEqual([])
     expect(s.at()).toBe(210)
-    expect(s.found()).toMatchObject({ done: 210, waiting: 0, more: false })
+    expect(s.found().page).toEqual([])
     const result = await s.validate()
     expect(result.rejections).toEqual([])
     const db = s.show(result.tree, "knowledge/databases/postgresql.md")
@@ -1614,7 +1662,7 @@ describe("datasources-infra skill in a step", () => {
     }
     // The cursor counts each root whose line is in a part.
     expect(cursors).toEqual([140, 280])
-    expect(s.found()).toMatchObject({ done: 280, waiting: 0, more: false })
+    expect(s.found().page).toEqual([])
     const list = s.files(tree, "knowledge/databases/")
     expect(list).toEqual([STORE, "knowledge/databases/postgresql.related-2.md"])
     const texts = list.map((path) => s.show(tree, path))
@@ -1779,7 +1827,7 @@ describe("datasources-infra skill in a step", () => {
     // The next page starts as SKILL.md says: with the finder and no plan.
     // The tree keeps what the analytics store waits for.
     const listed = s.found()
-    expect(listed).toMatchObject({ done: firstAt, waiting: 40 - firstAt })
+    expect(listed.page).toEqual(["Database:postgres"])
     expect(pairs(listed)).toHaveLength(40 - firstAt)
     const second = s.write(plan)
     expect(second.more).toBe(false)
@@ -1847,6 +1895,127 @@ describe("datasources-infra skill in a step", () => {
     expect(last.cursorAt).toBe(41)
   })
 
+  it("gives a few ids on each page, and the cursor moves past an id that the model decided, also with no store file (CTX-1312)", async () => {
+    const s = await step(source, api, apiRoot)
+    const of = s.count().count
+    const ids: string[][] = []
+    const cursors: number[] = []
+    let at = 0
+    for (let more = true; more;) {
+      const { page } = s.found()
+      ids.push(page)
+      // The model declines Redis and writes each other store.
+      const out = s.write({
+        items: page
+          .filter((id) => id !== "Database:redis")
+          .map((id) => ({
+            id,
+            name: id.split(":")[1],
+            role: id.startsWith("Database:") ? "primary" : "deploy",
+            roots: [
+              {
+                root: ".",
+                predicate: id.startsWith("Database:")
+                  ? "DEPENDS_ON"
+                  : "RUNS_ON",
+              },
+            ],
+          })),
+        done: page,
+      })
+      const result = await s.validate()
+      expect(result.rejections).toEqual([])
+      expect(result.more).toBe(out.more)
+      // The host goes on only when the cursor moved forward.
+      expect(result.cursorAt).toBeGreaterThan(at)
+      at = result.cursorAt ?? 0
+      cursors.push(at)
+      more = out.more
+      await s.advance(result.tree, at)
+    }
+    expect(ids).toEqual([
+      ["Database:postgres", "Database:redis"],
+      ["Infrastructure:docker", "Infrastructure:docker-compose"],
+    ])
+    expect(cursors).toEqual([2, of])
+  })
+
+  it("keeps the ids that the model decided with no store file, run by run, and a later run that ends the input takes back more (CTX-1312)", async () => {
+    const s = await step(source, api, apiRoot)
+    const [first, second] = s.found().page
+    // The finder alone decides nothing: a page that ends here did not move.
+    expect(s.patch()).toEqual({ ops: [], more: true, cursor: { at: 0 } })
+    s.write({ items: [], done: [first] })
+    expect(s.patch()).toEqual({ ops: [], more: true, cursor: { at: 1 } })
+    s.write({ items: [], done: [second] })
+    expect(s.at()).toBe(2)
+    // An id that the finder did not list moves nothing.
+    // An id of a next page does not move it too: the model did not see it.
+    for (const id of ["Database:unknown", "Infrastructure:docker"]) {
+      const bad = s.write({ items: [], done: [id] })
+      expect(bad.skipped).toHaveLength(1)
+      expect(s.at()).toBe(2)
+    }
+    s.write({ items: [], done: s.found().page })
+    expect(s.patch()).toEqual({ ops: [], cursor: { at: 4 } })
+  })
+
+  it("does not take an id as decided when the writer refused a part of its plan (CTX-1312)", async () => {
+    const s = await step(source, api, apiRoot)
+    s.found()
+    const plan = (role: string, use: object) => ({
+      items: [
+        { id: "Database:postgres", name: "PostgreSQL", role, roots: [use] },
+      ],
+      done: ["Database:postgres"],
+    })
+    const good = { root: ".", predicate: "DEPENDS_ON" }
+    for (const [role, use] of [
+      ["deploy", good],
+      ["primary", { ...good, predicate: "RUNS_ON" }],
+      ["primary", { ...good, evidence: "src/missing.ts" }],
+      ["primary", { ...good, root: "apps/none" }],
+    ] as const) {
+      const out = s.write(plan(role, use))
+      expect(out.skipped.map((k) => k.reason)).toContainEqual(
+        expect.stringContaining("Database:postgres is not done"),
+      )
+      expect(s.patch()).toMatchObject({ more: true, cursor: { at: 0 } })
+    }
+    // The model fixes the item in the same page.
+    s.write(plan("primary", good))
+    expect(s.at()).toBe(1)
+  })
+
+  it("counts a claim that the writer cannot write, and goes on with the next ids (CTX-1312)", async () => {
+    // The Service file has no room for one more claim.
+    const full = service(
+      "api",
+      "The api service handles orders.\n".repeat(2045),
+    )
+    const s = await step(source, { "knowledge/services/api.md": full }, apiRoot)
+    s.found()
+    const out = s.write({
+      items: [
+        {
+          id: "Database:postgres",
+          name: "PostgreSQL",
+          role: "primary",
+          roots: [{ root: ".", predicate: "DEPENDS_ON" }],
+        },
+      ],
+      done: ["Database:postgres"],
+    })
+    expect(out.skipped.map((k) => k.path)).toContain(
+      "knowledge/services/api.md",
+    )
+    expect(s.patch()).toMatchObject({
+      more: true,
+      cursor: { at: 1 },
+      stats: { "pairs.unwritten": 1 },
+    })
+  })
+
   // One store driver for each root.
   const DRIVERS = [
     ["pg", "postgres"],
@@ -1911,7 +2080,7 @@ describe("datasources-infra skill in a step", () => {
       expect(first.more).toBe(true)
       const firstAt = s.at() ?? 0
       expect(firstAt).toBeGreaterThan(0)
-      expect(firstAt).toBeLessThan(40)
+      expect(firstAt).toBeLessThan(of)
       const page = await s.validate()
       expect(page.rejections).toEqual([])
       expect(page.more).toBe(true)
@@ -1922,16 +2091,13 @@ describe("datasources-infra skill in a step", () => {
       expect(s.count()).toEqual({ count: of })
       const second = s.write(plan)
       expect(second.more).toBe(false)
-      expect(s.at()).toBe(40)
-      // Each root has its store: the other pairs are no use of a store.
-      expect(s.found()).toMatchObject({
-        done: 40,
-        waiting: of - 40,
-        more: false,
-      })
+      // Each root has its store, and the other pairs are no use of a store:
+      // no pair waits, so the cursor is at the end.
+      expect(s.at()).toBe(of)
+      expect(s.found().page).toEqual([])
       const last = await s.validate()
       expect(last.rejections).toEqual([])
-      expect(last.cursorAt).toBe(40)
+      expect(last.cursorAt).toBe(of)
       expect(
         [...first.ops, ...second.ops].filter((o) =>
           o.path.startsWith("knowledge/services/"),
