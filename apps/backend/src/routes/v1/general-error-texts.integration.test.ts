@@ -28,12 +28,13 @@ it.each([
 ])(
   "gives the file explorer a text of ctxpipe for a %i",
   async (from, status, error) => {
-    expect(
+    const failure = await logged(() =>
       files.gitExplorerReadFailure(
         new CodesearchCheckoutError("internal-detail", from),
         "workspace.git_explorer.tree",
       ),
-    ).toEqual({ status, error })
+    )
+    expect(failure).toEqual({ status, error })
   },
 )
 
