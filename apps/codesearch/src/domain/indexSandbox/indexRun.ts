@@ -9,8 +9,9 @@
  *    minutes), and no other override.
  * 4. When the start marker is there, it deletes the config object, so its
  *    URL is single use in effect.
- * 5. It waits for the task. When the task did not start because no instance
- *    could launch, the broker waits and starts the run again as a new run:
+ * 5. It waits until the runner exits, and not until ECS removed the task.
+ *    When the task did not start because no instance could launch, the broker
+ *    waits and starts the run again as a new run:
  *    a new run id, config and start marker, before the same deadline, at
  *    most three times. At the deadline it stops the task: the run is a
  *    timeout. On a taken start marker (exit code 3), the run fails and the
@@ -333,7 +334,7 @@ async function run(
   const { target } = input
   const { s3, bucket: Bucket } = target
   const keys = runKeys(runId)
-  const pollMs = input.pollMs ?? 5000
+  const pollMs = input.pollMs ?? 2000
   let taskArn: string | undefined
   let stopped = false
   // From its first step: ECS can have the task before startTask returns.
@@ -380,7 +381,9 @@ async function run(
         configDeleted = true
       }
       task = await describeTask(target, taskArn)
-      stopped = task?.lastStatus === "STOPPED"
+      stopped =
+        task !== undefined &&
+        (task.lastStatus === "STOPPED" || runnerExited(task))
       if (task && stopped) break
       if (Date.now() >= deadline.getTime()) {
         // A runner that started keeps the start of its task on the span.
@@ -428,9 +431,7 @@ async function run(
         stoppedReason: redactedStopReason(task.stoppedReason),
       })
     const taskStart = recordTaskStart(task)
-    const exitCode = task.containers?.find(
-      (container) => container.name === INDEX_SANDBOX_CONTAINER_NAME,
-    )?.exitCode
+    const exitCode = runnerContainer(task)?.exitCode
     // On exit code 4 the runner got no config, and a task that did not start
     // never ran: neither put the start marker. The alarm comes before the
     // timeout check below.
@@ -547,6 +548,27 @@ async function run(
         }),
       )
   }
+}
+
+function runnerContainer(task: Task) {
+  return task.containers?.find(
+    (container) => container.name === INDEX_SANDBOX_CONTAINER_NAME,
+  )
+}
+
+/**
+ * The runner exited, and ECS gives all that the checks of the broker read:
+ * the exit code and the time of the exit. ECS gives them while it still
+ * removes the task (`DEPROVISIONING`), before `STOPPED` (ADR-081, "The end of
+ * a run"). The runner is the only container of the task, so no StopTask is
+ * necessary. A task with no exit code or no exit time gives its result only
+ * at `STOPPED`.
+ */
+function runnerExited(task: Task): boolean {
+  return (
+    runnerContainer(task)?.exitCode !== undefined &&
+    task.executionStoppedAt !== undefined
+  )
 }
 
 /** No instance could launch for the task: a vCPU quota, or no free instance. */

@@ -671,6 +671,7 @@ describe("one ingestion run of each skill through the host path (Docker)", () =>
           roots: [{ root: "apps/web", predicate: "READS_FROM" }],
         },
       ],
+      done: ["Database:postgres"],
     }
     const step = await hostSkill({
       skill: "datasources-infra",

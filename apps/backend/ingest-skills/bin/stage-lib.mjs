@@ -304,7 +304,9 @@ export function stagedPaths(step) {
  * section 6): the host runs the skill again on the new tip. `cursor` is
  * `{ at }`: the inputs of the skill that are done (CTX-1487). A later
  * writePatch keeps the `more`, `stats`, and `cursor` that an earlier one
- * wrote in the same step.
+ * wrote in the same step. A script that knows the end of its input gives
+ * `{ at, of }`: then `more` is true only while `at` is below `of`, also when
+ * an earlier run of the page wrote `more` (CTX-1312).
  */
 export function writePatch(step, options = {}) {
   const recorded = readStaged(step)
@@ -327,12 +329,14 @@ export function writePatch(step, options = {}) {
   }
   ops.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
   const earlier = earlierPatch(step)
-  const more = options.more === true || earlier.more === true
+  const { at, of } = options.cursor ?? {}
+  const more =
+    of === undefined ? options.more === true || earlier.more === true : at < of
   // `stats` are counts that the host puts on its step span. A later
   // `ctxpipe-finish` keeps the counts of a script. The span has the number of
   // accepted ops as `ctxpipe.ingest.ops`, so `stats` does not count ops.
   const stats = options.stats ?? earlier.stats
-  const cursor = options.cursor ?? earlier.cursor
+  const cursor = options.cursor ? { at } : earlier.cursor
   writeJson(join(step.stepDir, "patch.json"), {
     ops,
     ...(more ? { more } : {}),
@@ -343,7 +347,7 @@ export function writePatch(step, options = {}) {
 }
 
 /** The `more`, `stats`, and `cursor` that patch.json of this step already has. */
-function earlierPatch(step) {
+export function earlierPatch(step) {
   try {
     const earlier = JSON.parse(
       readFileSync(join(step.stepDir, "patch.json"), "utf8"),
