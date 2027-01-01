@@ -1,4 +1,5 @@
 import type { StreamChunk } from "@tanstack/ai"
+import { initLogger } from "evlog"
 import { expect, it } from "vitest"
 
 import { PublicError } from "../../lib/public-error.js"
@@ -108,4 +109,39 @@ it("tells a turn that the user stopped from a failed turn", async () => {
     expect(text).toContain("Request aborted")
     expect(text).not.toContain(FAILED)
   }
+})
+
+it("logs what the chat engine knows of a failed run, with no value and no raw answer", async () => {
+  const events: unknown[] = []
+  initLogger({
+    pretty: false,
+    silent: true,
+    drain: (ctx) => {
+      events.push(ctx.event)
+    },
+  })
+  try {
+    await clientText(
+      runError({
+        message: `Failed query: select $1\nparams: ${INTERNAL}`,
+        code: "429",
+        errorType: "rate_limit",
+        requestId: "req-1",
+        rawEvent: { body: INTERNAL },
+      }),
+    )
+  } finally {
+    initLogger({ enabled: false })
+  }
+  expect(events).toContainEqual(
+    expect.objectContaining({
+      step: "workspace-chat-run-error",
+      conversationId: "conv_test",
+      message: "Failed query: select $1",
+      code: "429",
+      errorType: "rate_limit",
+      providerRequestId: "req-1",
+    }),
+  )
+  expect(JSON.stringify(events)).not.toContain(INTERNAL)
 })

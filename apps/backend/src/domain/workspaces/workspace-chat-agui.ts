@@ -40,7 +40,9 @@ function logText(error: unknown): string {
     ]
       .filter(Boolean)
       .join(", ")
-  return maskCredentials(error instanceof Error ? error.message : String(error))
+  const text = error instanceof Error ? error.message : String(error)
+  // A run error of the engine can hold the text of a failed query.
+  return maskCredentials(text.split("\nparams:")[0] ?? "")
 }
 
 /** An error and its causes for the log. A database error has no stack: it repeats the values. */
@@ -86,13 +88,14 @@ export async function* withUserRunErrors(
       message,
       ...(code ? { code } : {}),
     }) as StreamChunk
-  const logError = (error: unknown) =>
+  const logError = (error: unknown, facts: object = {}) =>
     log.error({
       step: "workspace-chat-run-error",
       conversationId: turn.conversationId,
       turnId: run.runId,
       message: logText(error),
       error: errorChain(error),
+      ...facts,
     })
   try {
     for await (const chunk of stream) {
@@ -106,7 +109,14 @@ export async function* withUserRunErrors(
       const forUser =
         USER_RUN_ERROR_TEXTS.has(chunk.message) ||
         (chunk.message === "Request aborted" && turn.signal?.aborted)
-      if (!forUser) logError(chunk.message)
+      // The engine gives no cause. Its raw answer of the model provider can
+      // repeat the text of the user, so the log gets only the facts about it.
+      if (!forUser)
+        logError(chunk.message, {
+          code: chunk.code,
+          errorType: chunk.errorType,
+          providerRequestId: chunk.requestId,
+        })
       // A new chunk: the chunk of the engine can hold the answer of the model
       // provider in other fields.
       yield runError(
