@@ -186,14 +186,13 @@ export function safeFailureSummary(text: string): string {
   return clean.length > 240 ? `${clean.slice(0, 239)}…` : clean
 }
 
-/** What a failure shows when no rule knows its text. */
-const UNKNOWN_FAILURE_TEXT =
-  "ctxpipe does not know the cause. The log of ctxpipe has the error."
-
 /** The text of ctxpipe for an error text that it did not write for the user. */
 export function knownFailureText(text: string): string {
   const lower = text.toLowerCase()
-  return RULES.find((r) => r.match.test(lower))?.text ?? UNKNOWN_FAILURE_TEXT
+  return (
+    RULES.find((r) => r.match.test(lower))?.text ??
+    "ctxpipe does not know the cause. The log of ctxpipe has the error."
+  )
 }
 
 /**

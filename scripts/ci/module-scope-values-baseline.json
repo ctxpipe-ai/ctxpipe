@@ -102,7 +102,6 @@
     "MAX_FRONT_MATTER_TOKENS"
   ],
   "apps/backend/src/mcp/tools/search-code.ts": ["MATCHES_PER_FILE"],
-  "apps/backend/src/models/repositories.ts": ["MAX_INDEXING_ERROR_CHARS"],
   "apps/backend/src/models/slack-connector.ts": [
     "SLACK_TEAM_ALREADY_CONNECTED_MESSAGE"
   ],
