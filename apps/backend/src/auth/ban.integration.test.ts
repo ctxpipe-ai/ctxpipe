@@ -8,6 +8,7 @@ import type { Workflow } from "openworkflow"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { cleanupSeededOrg, type SeededOrg, seedOrg } from "../../test/db.js"
+import { createApp as createProductApp } from "../app/app.js"
 import type { AppEnv } from "../app/env.js"
 import { parseEnv } from "../config/env.js"
 import { getSystemDb } from "../db/client.js"
@@ -391,11 +392,27 @@ describe("a ban (Postgres)", () => {
     "does not let an %s through when the read of its consent fails",
     async (kind) => {
       const headers = credentials[kind] ?? {}
+      const productApp = createProductApp()
+      const workspaces = () =>
+        productApp.request(`${baseUrl}/${seed.orgSlug}/api/v1/workspaces`, {
+          headers,
+        })
       expect((await call(headers)).status).toBe(200)
+      expect((await workspaces()).status).toBe(200)
       await withFailedConsentReads(async () => {
-        const response = await call(headers)
-        expect(response.status).toBe(500)
-        expect(await response.text()).not.toContain(seed.userId)
+        expect((await call(headers)).status).toBe(500)
+        for (const response of [
+          await workspaces(),
+          await productApp.request(`${baseUrl}/mcp`, {
+            method: "POST",
+            headers,
+          }),
+        ]) {
+          expect(response.status).toBe(500)
+          expect(await response.json()).toEqual({
+            message: "Internal server error",
+          })
+        }
       })
       expect((await call(headers)).status).toBe(200)
     },
