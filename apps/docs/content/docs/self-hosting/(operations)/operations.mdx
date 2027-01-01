@@ -334,7 +334,8 @@ clones the repository again while a new base builds.
   tell the user that something failed. The cause is in the
   [backend log](#logs), at the time of the request.
 - For a chat turn, look for the step `workspace-chat-run-error`. An error of the
-  database, or of the start of the sandbox, has its message and its causes.
+  start of the sandbox has its message and its causes. An error of the database
+  has the query, the Postgres code and the names of the schema, and no values.
 - An error that the chat engine reports during the turn, for example an error
   of the model provider, has its message. When the engine gives them, the line
   also has the code, the error type and the request id (`providerRequestId`).

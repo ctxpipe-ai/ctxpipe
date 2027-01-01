@@ -1,5 +1,6 @@
 import { createServer, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
+import { inspect } from "node:util"
 
 import { initLogger } from "evlog"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -39,6 +40,17 @@ describe("sandbox provider selection (real Docker client)", () => {
       )
       await expect(failure).rejects.toHaveProperty("cause")
     }
+  })
+
+  it("gives the address of an unreachable daemon for the log, without its password", async () => {
+    const port = await closedPort()
+    vi.stubEnv("DOCKER_HOST", `tcp://operator:vault-pass@127.0.0.1:${port}`)
+    vi.stubEnv("SANDBOX_PROVIDER", "docker")
+    const failure = await discoverSandboxProvider().catch((error) => error)
+    expect(failure).toBeInstanceOf(Error)
+    const logged = inspect(failure, { depth: null })
+    expect(logged).toContain(`127.0.0.1:${port}`)
+    expect(logged).not.toContain("vault-pass")
   })
 
   it("selects Docker when the daemon answers", async () => {

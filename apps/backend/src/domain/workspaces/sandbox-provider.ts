@@ -106,14 +106,11 @@ export async function discoverSandboxProvider(
   try {
     await docker.ping()
   } catch (error) {
-    const daemon = env.DOCKER_HOST?.trim() || "the local Docker socket"
+    // The error of the client names the address that it tried. Never add the
+    // value of DOCKER_HOST: it can hold a password.
     throw new PublicError(
       "Workspace chat sandboxes are unavailable: the Docker daemon is not reachable",
-      {
-        cause: new Error(`The Docker daemon at ${daemon} did not answer`, {
-          cause: error,
-        }),
-      },
+      { cause: error },
     )
   }
   return "docker"
