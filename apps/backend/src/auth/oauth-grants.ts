@@ -239,8 +239,10 @@ function connectionRows(
 /**
  * Whether the connection of an access token is still in place: the consent of
  * this user, client and reference is there. A client that skips the consent
- * page has no consent to revoke. A token with no client and no reference is
- * from no connection.
+ * page has no consent to revoke, but a grant comes only from that page (a
+ * client can ask for it with `prompt=consent`), so a token that names a grant
+ * always needs its consent. A token with no client and no reference is from no
+ * connection.
  */
 export async function isConnectionInPlace(connection: {
   userId: string
@@ -250,6 +252,7 @@ export async function isConnectionInPlace(connection: {
   const { userId, clientId, referenceId } = connection
   if (!clientId) return referenceId === null
   const db = getSystemDb()
+  const fromConsentPage = referenceId !== null && isOAuthGrantId(referenceId)
   const [client] = await db
     .select({ id: oauthClients.id })
     .from(oauthClients)
@@ -257,7 +260,7 @@ export async function isConnectionInPlace(connection: {
       and(
         eq(oauthClients.clientId, clientId),
         or(
-          eq(oauthClients.skipConsent, true),
+          fromConsentPage ? undefined : eq(oauthClients.skipConsent, true),
           exists(
             db.select({ id: oauthConsents.id }).from(oauthConsents).where(
               connectionRows(oauthConsents, {

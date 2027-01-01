@@ -944,6 +944,25 @@ describe("multi-org grants (Postgres)", () => {
       expect((await call(token)).status).toBe(401)
     })
 
+    it("refuses the token of a revoked grant also while its client can skip the consent page", async () => {
+      const setSkip = (skipConsent: boolean) =>
+        getSystemDb()
+          .update(oauthClients)
+          .set({ skipConsent })
+          .where(eq(oauthClients.clientId, clientId))
+      const grantId = await newGrant([orgA.id])
+      const consentId = await addConsent(grantId)
+      const token = await jwtFor(grantId)
+      await setSkip(true)
+      try {
+        expect(await answers(token)).toEqual(live)
+        await revokeConnectedApp({ userId, consentId })
+        expect(await answers(token)).toEqual(refused)
+      } finally {
+        await setSkip(false)
+      }
+    })
+
     it("refuses a signed token that names an org and no client", async () => {
       expect(
         (await call(await jwtFor(orgA.id, { clientId: null }))).status,
