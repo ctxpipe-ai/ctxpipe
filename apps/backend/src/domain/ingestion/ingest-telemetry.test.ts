@@ -308,6 +308,20 @@ describe("the Git error head of a failed root command", () => {
     ]).toContain(fields.errorHead)
   })
 
+  it("names the cause of a failed Git command of the backend, without its URL", () => {
+    const stderr = Buffer.from(
+      "fatal: unable to access 'https://private-sentinel.test/a/b/': Could not resolve host: private-sentinel.test",
+    )
+    const error = Object.assign(
+      new Error(`Command failed: git ls-remote\n${stderr.toString()}`),
+      { code: 128, stderr },
+    )
+    expect(ingestErrorFields(error)).toEqual({
+      errorClass: "Error",
+      errorHead: "Could not resolve host",
+    })
+  })
+
   it("adds nothing for a stderr with source text", () => {
     const fieldsOf = (message: string) => ingestErrorFields(new Error(message))
     expect(

@@ -1,5 +1,5 @@
 import { OpenWorkflow } from "openworkflow"
-import { afterAll, beforeAll, expect, it, vi } from "vitest"
+import { afterAll, beforeAll, expect, it } from "vitest"
 
 import { withOrgDbContext } from "../../db/client.js"
 import { repositories } from "../../db/schema/repositories.js"
@@ -18,7 +18,6 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
-  vi.unstubAllEnvs()
   const { closeOpenWorkflowClient } = await import("../client.js")
   await closeOpenWorkflowClient()
   await seed.cleanup()

@@ -1,6 +1,7 @@
 import { z } from "zod"
 
 import { parseEnv } from "../../config/env.js"
+import { ingestErrorFields } from "../../domain/ingestion/ingest-telemetry.js"
 import type { IngestionV2Input } from "../../domain/ingestion/ingestion-run.js"
 import {
   classifyUpgradeFailure,
@@ -295,12 +296,10 @@ export function defineWorkspaceUpgradeReingestRepository(
             const spendUsd = spend.usd
             const spendUnknown = spend.unknown
             if (state.done && state.status === "failed")
-              getLogger().error(
-                new Error(state.error?.message ?? "no reason given"),
-                {
-                  step: "workspace-upgrade-reingest.ingestion-failed",
-                  ingestionRunId: runId,
-                },
+              logReingestFailure(
+                "ingestion-failed",
+                new Error(state.error?.message),
+                { ingestionRunId: runId },
               )
             if (state.done)
               return {
@@ -370,15 +369,31 @@ const plannedSchema = z.union([
 ])
 
 /**
+ * Log a failure of a re-ingestion. The message of its error can hold the URL
+ * of a repository or the output of a command in the sandbox, so the line has
+ * only the fields that hold neither, and the text that the user sees.
+ */
+function logReingestFailure(
+  step: "failed" | "ingestion-failed" | "repository-failed" | "tip-failed",
+  error: unknown,
+  fields: Record<string, string> = {},
+) {
+  getLogger().error("workspace-upgrade-reingest", {
+    step: `workspace-upgrade-reingest.${step}`,
+    reason: recordedFailureReason(error),
+    ...ingestErrorFields(error),
+    ...fields,
+  })
+}
+
+/**
  * The reason of a failed tip read, for the report: the rule that refused a
  * plain git URL (with the protocol rule), the refused access, or the text of
- * ctxpipe for any other error. The log has the error.
+ * ctxpipe for any other error.
  */
 function tipErrorText(error: unknown): string {
   if (error instanceof PlainGitUrlError) return plainGitRefusalReason(error)
-  getLogger().error(error instanceof Error ? error : new Error(String(error)), {
-    step: "workspace-upgrade-reingest.tip-failed",
-  })
+  logReingestFailure("tip-failed", error)
   return recordedFailureReason(error)
 }
 
@@ -806,10 +821,7 @@ export function defineWorkspaceUpgradeReingest(
                 )
                 .catch((error: unknown) => {
                   if (isWorkflowControlSignal(error)) throw error
-                  getLogger().error(
-                    error instanceof Error ? error : new Error(String(error)),
-                    { step: "workspace-upgrade-reingest.repository-failed" },
-                  )
+                  logReingestFailure("repository-failed", error)
                   return {
                     status: "failed" as const,
                     runId: null,
@@ -858,10 +870,7 @@ export function defineWorkspaceUpgradeReingest(
             })
           } catch (error) {
             if (isWorkflowControlSignal(error)) throw error
-            getLogger().error(
-              error instanceof Error ? error : new Error(String(error)),
-              { step: "workspace-upgrade-reingest.failed", upgradeKey: key },
-            )
+            logReingestFailure("failed", error, { upgradeKey: key })
             return recordFailure("record-error", {
               to: UPGRADE_STATUSES.failed,
               failureReason: recordedFailureReason(error),
