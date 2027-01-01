@@ -3,6 +3,8 @@ import {
   toHttpResponse,
   toServerSentEventsResponse,
 } from "@tanstack/ai"
+import { DrizzleQueryError } from "drizzle-orm"
+import { DatabaseError } from "pg"
 
 import { callerError } from "../../lib/caller-error.js"
 import { log } from "../../observability/logger.js"
@@ -27,20 +29,40 @@ const USER_RUN_ERROR_TEXTS: ReadonlySet<string> = new Set([
   "Request aborted",
 ])
 
-/** The text of an error and of each of its causes, for the log. */
+/**
+ * The text of one error for the log. The text of a database error repeats the
+ * values of the query, so the log gets the query, the Postgres code and the
+ * names of the schema.
+ */
+function logText(error: unknown): string {
+  if (error instanceof DrizzleQueryError) return `Failed query: ${error.query}`
+  if (error instanceof DatabaseError)
+    return [
+      `Postgres error ${error.code}`,
+      error.table && `table ${error.table}`,
+      error.column && `column ${error.column}`,
+      error.constraint && `constraint ${error.constraint}`,
+    ]
+      .filter(Boolean)
+      .join(", ")
+  return maskCredentials(error instanceof Error ? error.message : String(error))
+}
+
+/** An error and its causes for the log, with the place of each one. */
 function errorChain(error: unknown): string {
   const texts: string[] = []
-  for (
-    let current = error;
-    current != null && texts.length < 5;
-    current = current instanceof Error ? current.cause : undefined
-  )
-    texts.push(
+  let current = error
+  while (current != null && texts.length < 5) {
+    const frames =
       current instanceof Error
-        ? (current.stack ?? current.message)
-        : String(current),
-    )
-  return maskCredentials(texts.join("\nCaused by: "))
+        ? (current.stack ?? "")
+            .split("\n")
+            .filter((line) => /^\s+at /.test(line))
+        : []
+    texts.push([logText(current), ...frames].join("\n"))
+    current = current instanceof Error ? current.cause : undefined
+  }
+  return texts.join("\nCaused by: ")
 }
 
 /**
@@ -70,9 +92,7 @@ export async function* withUserRunErrors(
       step: "workspace-chat-run-error",
       conversationId,
       turnId: run.runId,
-      message: maskCredentials(
-        error instanceof Error ? error.message : String(error),
-      ),
+      message: logText(error),
       error: errorChain(error),
     })
   try {

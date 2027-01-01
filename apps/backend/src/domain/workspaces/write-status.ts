@@ -1,3 +1,4 @@
+import { isGithubRateLimitError } from "../../services/github/installation-write-client.js"
 import { normalizeWorkspaceRepositoryUrl } from "./slug.js"
 
 export const WORKSPACE_WRITE_STATUSES = {
@@ -123,17 +124,6 @@ export function isProtectedDefaultBranchGithubError(error: {
     message.includes("protected") ||
     message.includes("ruleset") ||
     message.includes("required status")
-  )
-}
-
-function isGithubRateLimitError(error: {
-  status?: number
-  message?: string
-}): boolean {
-  if (error.status === 429) return true
-  return (
-    error.status === 403 &&
-    (error.message ?? "").toLowerCase().includes("rate limit")
   )
 }
 

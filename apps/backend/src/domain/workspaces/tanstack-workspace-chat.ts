@@ -31,6 +31,7 @@ import { eq } from "drizzle-orm"
 import { parseEnv } from "../../config/env.js"
 import { getSystemDb } from "../../db/client.js"
 import { organizations } from "../../db/schema/auth.js"
+import { isPublicError } from "../../lib/public-error.js"
 import { loadConversationTurns } from "../../models/conversation-messages.js"
 import { saveConversationTurnChanges } from "../../models/conversation-turn-changes.js"
 import { getRepoReadCloneToken } from "../../models/github-installation.js"
@@ -1260,6 +1261,23 @@ async function resolveWorkspaceChatOrgSlug(
 }
 
 /**
+ * The answer when the setup of the deployment stops a chat. A text that our
+ * code wrote about a setting stays; the log has each error.
+ */
+export function chatSetupFailed(error: unknown) {
+  getLogger().error(error instanceof Error ? error : new Error(String(error)), {
+    step: "workspace-chat-setup",
+  })
+  return {
+    ok: false as const,
+    status: 503 as const,
+    error: isPublicError(error)
+      ? error.message
+      : "Workspace chat is not available now. Try again later.",
+  }
+}
+
+/**
  * `cloneLabel` names this call's GitHub token: in a Docker run's vault, or a
  * local run's clone token (`release` ends it; the sweep ends what a crash
  * left). Without it the sandbox gets no credential: it is only attached to.
@@ -1280,11 +1298,7 @@ async function buildWorkspaceChatSandbox(
   try {
     selectedProvider = await discoverSandboxProvider()
   } catch (error) {
-    return {
-      ok: false as const,
-      status: 503 as const,
-      error: error instanceof Error ? error.message : String(error),
-    }
+    return chatSetupFailed(error)
   }
   const contract = workspaceChatOpenCodeContract(process.env)
   if (!contract.ok) {
@@ -1318,11 +1332,7 @@ async function buildWorkspaceChatSandbox(
   try {
     callbackHost = await sandboxCallbackHost()
   } catch (error) {
-    return {
-      ok: false as const,
-      status: 503 as const,
-      error: error instanceof Error ? error.message : String(error),
-    }
+    return chatSetupFailed(error)
   }
   // A hosted sandbox (nitro) reaches only the hosts of its vault's rules
   // (ADR-049 amendment): GitHub needs a connection that mints the token.
@@ -1423,7 +1433,8 @@ async function buildWorkspaceChatSandbox(
       return {
         ok: false as const,
         status: 503 as const,
-        error: `Workspace chat is unavailable: ${error.message}`,
+        error:
+          "Workspace chat is unavailable: Agent Vault did not answer, or it refused the backend.",
       }
     }
   }

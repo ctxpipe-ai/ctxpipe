@@ -197,9 +197,14 @@ describe("a chat turn that fails", () => {
           step: "workspace-chat-run-error",
           conversationId: "conv_error_answer",
           turnId: expect.any(String),
-          error: expect.stringContaining("invalid input syntax"),
+          error: expect.stringContaining("Postgres error 22P02"),
         }),
       )
+      const line = events.find(
+        (event) =>
+          (event as { step?: string }).step === "workspace-chat-run-error",
+      )
+      expect(JSON.stringify(line)).not.toContain(INTERNAL)
     } finally {
       initLogger({ enabled: false })
     }
