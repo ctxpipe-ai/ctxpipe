@@ -163,6 +163,12 @@ export function listBaseTree(step) {
     )
 }
 
+/** Each path of the base tree, in the order of git. */
+export function listBasePaths(step) {
+  listBaseTree(step)
+  return [...baseTrees.get(treeKey(step)).keys()]
+}
+
 /** The blob id of `path` at the step's base commit, or null. */
 export function baseBlob(step, path) {
   const tree = baseTrees.get(treeKey(step))
@@ -224,8 +230,16 @@ export function stepTexts(step, paths, { staged = true } = {}) {
   const base = []
   for (const path of new Set(paths)) {
     const file = stagedFile(step, path)
-    if (staged && existsSync(file)) texts.set(path, readFileSync(file, "utf8"))
-    else if (!path.includes("\n")) base.push(path)
+    if (staged && existsSync(file)) {
+      texts.set(path, readFileSync(file, "utf8"))
+      continue
+    }
+    // No git process for a path that the listed base tree does not have, or
+    // whose blob `readBaseBlobs` read.
+    const tree = baseTrees.get(treeKey(step))
+    const known = tree && blobContents.get(tree.get(path))
+    if (known) texts.set(path, known.toString("utf8"))
+    else if (!path.includes("\n") && (!tree || tree.has(path))) base.push(path)
   }
   if (!base.length) return texts
   const out = git(

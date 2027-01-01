@@ -35,6 +35,7 @@ import {
   stepTexts,
   writePatch,
 } from "./stage-lib.mjs"
+import { readYamlDocuments } from "./yaml-lib.mjs"
 
 /**
  * The one argument parser of the skill scripts (ADR-052 section 6): the host
@@ -181,7 +182,7 @@ function sourceFile(step, path, sourcePath) {
     return null
   const text = baseText(step, path)
   const yaml = text && frontMatter(text)
-  if (!yaml || !frontList(yaml, "sources").includes(sourcePath)) return null
+  if (!yaml || !frontSources(yaml).includes(sourcePath)) return null
   return { path, kind: frontValue(yaml, "kind") }
 }
 
@@ -200,21 +201,37 @@ export function frontValue(yaml, key) {
   return line ? unquote(line.slice(key.length + 1)) || null : null
 }
 
-/** A top-level list of a front matter block, in block or flow form. */
-function frontList(yaml, key) {
+/**
+ * The `sources` of a front matter block. The YAML reader reads them, so a
+ * comment or a blank line between two sources hides none. A list that it
+ * cannot read gives no source, so no step takes the file as its own.
+ */
+export function frontSources(yaml) {
   const lines = yaml.split("\n")
-  const at = lines.findIndex((l) => l.startsWith(`${key}:`))
+  const at = lines.findIndex((l) => l.startsWith("sources:"))
   if (at === -1) return []
-  const rest = lines[at].slice(key.length + 1).trim()
-  if (rest.startsWith("["))
-    return rest.slice(1, rest.lastIndexOf("]")).split(",").map(unquote)
-  const items = []
-  for (const line of lines.slice(at + 1)) {
-    const item = /^\s*-\s+(.*)$/.exec(line)
-    if (!item) break
-    items.push(unquote(item[1]))
-  }
-  return items
+  const end = lines.findIndex((l, i) => i > at && /^[^\s#-]/.test(l))
+  const text = lines.slice(at, end === -1 ? undefined : end).join("\n")
+  const [{ value }] = readYamlDocuments(text, {
+    maxBytes: STEP_LIMITS.fileBytes,
+  })
+  const sources = value?.sources
+  return Array.isArray(sources) && sources.every((s) => typeof s === "string")
+    ? sources.map((s) => s.trim())
+    : []
+}
+
+/**
+ * This source owns the file alone (`generated_by: ctxpipe-extract`, and
+ * `sources` holds only `sourcePath`), so a step can change and remove its
+ * text (ADR-052 section 3).
+ */
+export function ownedAlone(text, sourcePath) {
+  const yaml = frontMatter(text)
+  if (!yaml || frontValue(yaml, "generated_by") !== "ctxpipe-extract")
+    return false
+  const sources = frontSources(yaml)
+  return sources.length > 0 && sources.every((s) => s === sourcePath)
 }
 
 /** `owner/repository` of a source URL, or null. */
@@ -804,18 +821,36 @@ export function writeStep(step, plans, skipped = [], options = {}) {
     if (!atBase.has(path)) atBase.set(path, baseBlob(step, path) !== null)
     return atBase.get(path)
   }
-  const place = (plan) => {
-    if (placed.has(plan.path)) return
-    placed.add(plan.path)
+  // The plans of this step that the claims of `plan` link to.
+  const linked = function* (plan) {
     for (const claim of plan.claims) {
       const path = posix.normalize(
         posix.join(posix.dirname(plan.path), claim.to),
       )
       const target = byPath.get(path)
       if (target && (options.claimOrder !== "created" || !existsAtBase(path)))
-        place(target)
+        yield target
     }
-    sorted.push(plan)
+  }
+  // A list and not a recursion: a source can give a chain of claims that is
+  // longer than the stack.
+  const place = (first) => {
+    const open = []
+    const enter = (plan) => {
+      if (placed.has(plan.path)) return
+      placed.add(plan.path)
+      open.push({ plan, targets: linked(plan) })
+    }
+    enter(first)
+    while (open.length) {
+      const { plan, targets } = open.at(-1)
+      const { value, done } = targets.next()
+      if (!done) enter(value)
+      else {
+        open.pop()
+        sorted.push(plan)
+      }
+    }
   }
   for (const plan of [...byPath.values()].sort((a, b) =>
     a.path < b.path ? -1 : 1,
@@ -826,6 +861,8 @@ export function writeStep(step, plans, skipped = [], options = {}) {
     return { ops: [], skipped, more: false }
   }
   let at = sorted.length
+  /** The plans that this page writes, by path, with the new text. */
+  const page = new Map()
   for (const [index, plan] of sorted.entries()) {
     const { text, before, skip } = planText(step, plan)
     if (skip) {
@@ -848,15 +885,37 @@ export function writeStep(step, plans, skipped = [], options = {}) {
     room.staged -= grows
     room.patch -= opSize
     if (earlier === undefined) room.ops -= 1
-    stagedBefore.set(plan.path, Buffer.byteLength(text))
-    const file = stagedFile(step, plan.path)
+    page.set(plan.path, { plan, text })
+  }
+  // A page can end inside a cycle of claims. A claim to a file of a later page
+  // then waits: that page adds it. Else the validator would refuse this file,
+  // and each file that links to it, on each page.
+  const waits = (from, claim) => {
+    const path = posix.normalize(posix.join(posix.dirname(from), claim.to))
+    return (
+      byPath.has(path) &&
+      !page.has(path) &&
+      !stagedBefore.has(path) &&
+      !existsAtBase(path)
+    )
+  }
+  for (const [path, { plan, text }] of page) {
+    const claims = plan.claims.filter((claim) => !waits(path, claim))
+    const next =
+      claims.length === plan.claims.length
+        ? { text }
+        : planText(step, { ...plan, claims })
+    if (next.text === next.before) continue
+    const file = stagedFile(step, path)
     ensureParent(file)
-    writeFileSync(file, text)
+    writeFileSync(file, next.text)
   }
   const ops = writePatch(step, {
     more,
     stats: options.stats,
-    cursor: { at: options.cursorAt ? options.cursorAt() : at },
+    cursor: {
+      at: options.cursorAt ? options.cursorAt() : at,
+    },
   }).map(({ op, path }) => ({ op, path }))
   const result = { ops, skipped, more }
   process.stdout.write(`${JSON.stringify(result)}\n`)
@@ -877,7 +936,8 @@ export function writeStep(step, plans, skipped = [], options = {}) {
  * that the plan does not give is the budget of a part: the limits of the
  * validator (64 KiB and 200 claims), less a margin. The size of a file
  * counts the host fields that the validator adds (`storedBytes`). A claim
- * or a line that a file of the list has already does not move.
+ * or a line that a file of the list has already does not move. With
+ * `list.sourcePath`, only a part that this source owns alone takes more.
  *
  * A new part has the kind of the file, its name, and a PART_OF claim to
  * the file, with `list.evidence` (a source file) as the evidence. The order
@@ -942,12 +1002,17 @@ function listPlans(step, plan) {
   const limit = STEP_LIMITS.fileBytes
   const part = { bytes: limit - 2048, claims: STEP_LIMITS.claims }
   const room = (i, key) => (i > 0 ? part : { ...part, ...plan.list[key] })
+  const closed = (path) =>
+    plan.list.sourcePath !== undefined &&
+    bases.has(path) &&
+    !ownedAlone(bases.get(path), plan.list.sourcePath)
   /** The first file of the list with room, else a new part. */
   const fileFor = (key, bytes) => {
     const at = list.findIndex(
       (file, i) =>
         file.bytes + bytes <= room(i, key).bytes &&
-        (key !== "claims" || file.count < room(i, key).claims),
+        (key !== "claims" || file.count < room(i, key).claims) &&
+        (i === 0 || !closed(file.path)),
     )
     if (at !== -1) return list[at]
     const n = Math.max(...list.map((file) => file.n)) + 1
@@ -1074,13 +1139,13 @@ export function fileClaims(text) {
 /**
  * The label of the parts of a list file, from its folder: `dependencies`
  * for the dependency list of a Service file, `related` for the Related lines
- * of a Stream file or a store file, and null for a file of another folder,
+ * of a Stream, a store, or a Team file, and null for a file of another folder,
  * which has no parts.
  */
 function listLabel(path) {
   const folder = /^knowledge\/([a-z]+)\/./.exec(path)?.[1]
   if (folder === "services") return "dependencies"
-  return ["streams", "databases", "infrastructure"].includes(folder)
+  return ["streams", "databases", "infrastructure", "teams"].includes(folder)
     ? "related"
     : null
 }
@@ -1203,18 +1268,13 @@ export function listTexts(step, path) {
 
 /**
  * The summary of the base file at `path` when this source owns the file
- * alone (`generated_by: ctxpipe-extract`, and `sources` holds only
- * `sourcePath`), else undefined. Only such a file can take a new summary
- * (ADR-052 section 3).
+ * alone (`ownedAlone`), else undefined. Only such a file can take a new
+ * summary.
  */
 export function ownSummary(step, path, sourcePath) {
   const text = baseText(step, path)
-  const yaml = text && frontMatter(text)
-  if (!yaml || frontValue(yaml, "generated_by") !== "ctxpipe-extract")
-    return undefined
-  const sources = frontList(yaml, "sources")
-  if (!sources.length || sources.some((s) => s !== sourcePath)) return undefined
-  return frontValue(yaml, "summary") ?? ""
+  if (!text || !ownedAlone(text, sourcePath)) return undefined
+  return frontValue(frontMatter(text), "summary") ?? ""
 }
 
 /** Relative link from one context file to another. */

@@ -88,6 +88,7 @@ describe("the state of a provider", () => {
   it("gives no chip to a provider with no connection, and marks a planned one", () => {
     expect(statusChip(availableRow([], "Plain"))).toBeNull()
     expect(rowOf([], "Zendesk").kind).toBe("coming_soon")
+    expect(rowOf([], "Backstage").kind).toBe("in_repositories")
   })
 
   it("reads a Forge connection as Confluence", () => {

@@ -72,6 +72,7 @@ describe("ingestion v2 plan", () => {
       "datasources-infra",
       "libraries",
       "ownership",
+      "backstage",
       "feature-gates",
       "decisions",
       "instruction-areas",
@@ -94,6 +95,7 @@ describe("ingestion v2 plan", () => {
     ).toEqual([
       "libraries",
       "ownership",
+      "backstage",
       "feature-gates",
       "dependencies",
       "datasources-infra",
@@ -111,6 +113,7 @@ describe("ingestion v2 plan", () => {
       "datasources-infra",
       "libraries",
       "ownership",
+      "backstage",
       "decisions",
       "instruction-areas",
     ]

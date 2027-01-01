@@ -17,6 +17,13 @@ description: How connections and sources bring content from your tools into a Wo
 | [Slack](/docs/connections/source-connectors/slack) | Capture on request | One thread at a time, when someone mentions the bot | Channels |
 | [Plain git](/docs/workspaces/linked-repositories#plain-git-repositories) | Git source | A public repository on any git host, with no connection | A URL |
 
+**Backstage** needs no connection. ctxpipe reads the `catalog-info.yaml` files
+of linked repositories, and never your Backstage server. In **Add connection**,
+its row shows **No setup needed**. See
+[Backstage catalog files](/docs/workspaces/linked-repositories#backstage-catalog-files)
+for what ctxpipe reads and leaves out. The same people can read this content as
+[mirrored content](#who-can-read-mirrored-content).
+
 ctxpipe indexes the docs in linked repositories with the code: README files,
 `docs/**`, ADRs, `AGENTS.md`, and skills.
 

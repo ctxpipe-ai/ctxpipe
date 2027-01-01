@@ -95,8 +95,13 @@ export type ConnectorEntry =
     })
   | (EntryBase & {
       /** A planned connector: the catalog offers "Ask for it". */
-      id: "backstage" | "figma" | "google-drive" | "zendesk"
+      id: "figma" | "google-drive" | "zendesk"
       availability: "coming_soon"
+    })
+  | (EntryBase & {
+      /** The ingestion of the linked repositories reads it: it has no connection and no setup. */
+      id: "backstage"
+      availability: "in_repositories"
     })
 
 export type AvailableConnectorEntry = Extract<
@@ -132,10 +137,11 @@ export const CONNECTOR_REGISTRY: readonly ConnectorEntry[] = [
   {
     id: "backstage",
     name: "Backstage",
-    description: "Sync the software catalog: services, owners, and APIs.",
+    description:
+      "Sync owners, dependencies, and APIs from the catalog-info.yaml files of linked repositories.",
     group: "code",
     Mark: IconComponents,
-    availability: "coming_soon",
+    availability: "in_repositories",
   },
   {
     id: "forge",

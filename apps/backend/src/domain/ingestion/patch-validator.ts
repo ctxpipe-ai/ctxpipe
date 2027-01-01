@@ -1287,7 +1287,7 @@ function contentProblem(text: string, before = ""): CheckFailure | null {
 
 const HTML_COMMENT = /<!--[\s\S]*?-->/g
 
-const DENIED_HEADINGS = [
+export const DENIED_HEADINGS = [
   /\bsystem\s+prompts?\b/i,
   /\b(?:ai|llm|coding|autonomous)\s+(?:agents?|assistants?|models?)\b/i,
   /\b(?:for|to|attention)\s+(?:the\s+|all\s+)?(?:ai|llms?|agents?|assistants?|models?|claude|gpt|chatgpt|copilot|cursor)\b/i,

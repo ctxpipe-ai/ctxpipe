@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
-import { readdir, readFile, stat } from "node:fs/promises"
-import { join } from "node:path"
+import { readdir, readFile, realpath, stat } from "node:fs/promises"
+import { createRequire } from "node:module"
+import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { parse as parseYaml } from "yaml"
@@ -11,6 +12,10 @@ import { parse as parseYaml } from "yaml"
  * `bin/`. The backend image holds the folder. Prepare copies it to
  * `/ctxpipe/skills` in the ingest sandbox. The content hash names the bundle,
  * so a step commit can say which bundle wrote it.
+ *
+ * The bundle also holds the `yaml` package of the backend, in
+ * `node_modules/yaml`, for `bin/yaml-lib.mjs`: the sandbox image has no YAML
+ * parser. Node finds it there from each script.
  *
  * `versions/` in the folder holds the version markers. It is not part of the
  * bundle. A change that can change the knowledge that ingestion writes adds
@@ -73,6 +78,7 @@ export async function readIngestSkillBundle(
     }
   }
   await walk(dir, "")
+  files.push(...(await yamlPackageFiles()))
   files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
   const hash = createHash("sha256")
   for (const file of files) {
@@ -100,6 +106,23 @@ export async function readIngestSkillBundle(
     skills,
     files,
   }
+}
+
+/** The files of the `yaml` package that node loads, and its license. */
+async function yamlPackageFiles(): Promise<IngestSkillBundle["files"]> {
+  const root = await realpath(
+    dirname(createRequire(import.meta.url).resolve("yaml/package.json")),
+  )
+  const paths = (await readdir(join(root, "dist"), { recursive: true }))
+    .filter((path) => path.endsWith(".js"))
+    .map((path) => `dist/${path}`)
+  return Promise.all(
+    ["LICENSE", "package.json", ...paths].map(async (path) => ({
+      path: `node_modules/yaml/${path}`,
+      content: await readFile(join(root, path)),
+      executable: false,
+    })),
+  )
 }
 
 /**

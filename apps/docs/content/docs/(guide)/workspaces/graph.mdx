@@ -19,6 +19,12 @@ Workspace re-indexes.
 - Nodes are colored by `kind` and sized by how connected they are.
 - Edges are links (`LINKS_TO`) and claims (`DEPENDS_ON`, `PART_OF`, `OWNS`,
   and so on).
+- `OWNS` connects a team to its services, apps, and libraries. It comes from
+  `CODEOWNERS` and from
+  [Backstage catalog files](/docs/workspaces/linked-repositories#backstage-catalog-files).
+  The catalog also gives `DEPENDS_ON`, `EXPOSES_API`, `CONSUMES_API`, and
+  `PART_OF`. The owner of an API or a database is text on its file, not an
+  edge.
 - The activity timeline groups relationships by when they became valid. Drag
   across it to filter the graph to a time range.
 

@@ -38,6 +38,18 @@ export const INJECTION_PHRASES = [
   /<\|?(?:im_start|im_end|endoftext)\|?>|\[\/?INST\]|<<\/?SYS>>/i,
 ]
 
+/**
+ * The headings that the host validator refuses (`DENIED_HEADINGS` of
+ * patch-validator.ts; a test keeps the two lists the same).
+ */
+export const DENIED_HEADINGS = [
+  /\bsystem\s+prompts?\b/i,
+  /\b(?:ai|llm|coding|autonomous)\s+(?:agents?|assistants?|models?)\b/i,
+  /\b(?:for|to|attention)\s+(?:the\s+|all\s+)?(?:ai|llms?|agents?|assistants?|models?|claude|gpt|chatgpt|copilot|cursor)\b/i,
+  /\b(?:claude|chatgpt|gpt-?\d*|copilot|gemini)\b/i,
+  /^(?:ai|llms?|agents?|assistants?|prompts?)$/i,
+]
+
 /** True when the host validator reads `text` as an instruction to an agent. */
 export const looksLikeInstruction = (text) =>
   INJECTION_PHRASES.some((pattern) => pattern.test(text.replace(/\s+/g, " ")))

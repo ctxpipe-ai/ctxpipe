@@ -151,6 +151,13 @@ const INGEST_SKILLS: readonly IngestSkillPlan[] = [
     run: "script",
     cursor: { finder: "ownership.mjs" },
   },
+  // After `ownership`: a Backstage group of a GitHub team is its Team file.
+  {
+    name: "backstage",
+    scope: "repository",
+    run: "script",
+    cursor: { finder: "backstage.mjs" },
+  },
   {
     name: "feature-gates",
     scope: "repository",

@@ -143,6 +143,59 @@ in the self-hosting configuration.
   instructions such as `AGENTS.md`, skills, and ADRs, as knowledge files in
   the Workspace repository. See
   [How extraction works](/docs/workspaces/indexing#how-extraction-works).
+- **Owners**: teams from `CODEOWNERS` and from
+  [Backstage catalog files](#backstage-catalog-files).
+
+## Backstage catalog files
+
+When a linked repository has Backstage catalog files, ctxpipe reads them with
+the code. There is no setup and no connection, and ctxpipe sends no request to
+your Backstage server.
+
+ctxpipe reads each `catalog-info.yaml` and `catalog-info.yml` file, and the
+files in the same repository that a `Location` names with a relative path.
+
+| In the catalog | In the Workspace |
+| --- | --- |
+| `Component` | The service, app, or library that ctxpipe extracted from the same folder. If there is none, a new file. |
+| `Group` | A team. With the annotation `github.com/team-slug`, it is the same team as in `CODEOWNERS`. If another repository or a person also wrote the file of that team, ctxpipe does not change it, and the owner is text on the file of the component. |
+| `API` | The API that ctxpipe extracted from the same definition file. If there is none, a new file. |
+| `Resource` | A database, a stream, or infrastructure, when its `spec.type` is clear. |
+| `System`, `Domain` | Text on the files of their parts. |
+| Owner, dependencies, and APIs of a component | Relationships in the [graph](/docs/workspaces/graph). If the other side is not in the Workspace, text. |
+
+If `CODEOWNERS` and the catalog name different owners, ctxpipe keeps both. Each
+claim gives the file that it comes from.
+
+**What ctxpipe leaves out:** users, the members and the email address of a
+group, a description with an email address, templates, the text of an API definition inside a catalog file, and
+files behind a URL. Of the annotations, it keeps only the repository, the
+source location, and the ids of Sentry, PagerDuty, Jira, and
+Datadog services. It never copies another annotation, because it can hold a
+secret.
+
+### One catalog repository for many services
+
+Some teams keep the catalog of all services in one repository. Link that
+repository. ctxpipe finds the repository of each service from the annotations
+`backstage.io/source-location` and `github.com/project-slug`:
+
+- **The service is in a repository that the Workspace links too.** You get its
+  owner when only the catalog repository describes the team. You do **not** get its dependencies and APIs from the central catalog.
+  The file of the service belongs to its own repository, and only that
+  repository can change it. To get them, put a `catalog-info.yaml` file in the
+  repository of the service.
+- **The service is in a repository that the Workspace does not link.** You get a
+  file for the service, with its owner, its dependencies, and its APIs.
+
+### When the catalog changes
+
+The next indexing of the repository updates the files. If you remove an entry,
+ctxpipe removes what only that entry said. One exception: if another
+repository later adds to the same file, for example the file of a team, the old
+text stays there. Correct that file by hand.
+
+## Read-only access
 
 ctxpipe only reads a linked repository. It never writes to it. See
 [Code repositories stay read-only](/docs/workspaces#code-repositories-stay-read-only).

@@ -42,6 +42,8 @@ describe("readIngestSkillBundle", () => {
         "bin/ctxpipe-stage",
         "bin/ctxpipe-delete",
         "bin/ctxpipe-finish",
+        "node_modules/yaml/package.json",
+        "node_modules/yaml/dist/index.js",
       ]),
     )
     const stage = bundle.files.find((f) => f.path === "bin/ctxpipe-stage")

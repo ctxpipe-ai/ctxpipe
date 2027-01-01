@@ -289,6 +289,19 @@ function RowStateAndActions({
           </div>
         </>
       )
+    case "in_repositories":
+      return (
+        <>
+          <StatusColumn>
+            <ConnectorHealthIndicator
+              health="setup_pending"
+              label="No setup needed"
+            />
+          </StatusColumn>
+          {/* The empty action column keeps the status in line with the others. */}
+          <div className="shrink-0 sm:ml-3 sm:w-36" />
+        </>
+      )
     case "available": {
       const { entry, fixConnectionId } = row
       const chip = statusChip(row)
