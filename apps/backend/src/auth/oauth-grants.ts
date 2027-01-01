@@ -39,52 +39,6 @@ export async function setOrganizations(
 }
 
 /**
- * Revoke one user's grant: its org set, and that user's consent and tokens.
- * A JWT access token that is still valid is then refused
- * ({@link isConnectionInPlace}), and its org set is empty. Only a grant id is
- * accepted: a legacy org-id reference is shared by many users and must not be
- * deleted this way.
- */
-export async function revokeOAuthGrant(input: {
-  grantId: string
-  userId: string
-}): Promise<void> {
-  const { grantId, userId } = input
-  if (!isOAuthGrantId(grantId)) {
-    throw new Error("revokeOAuthGrant needs an OAuth grant id")
-  }
-  await getSystemDb().transaction(async (tx) => {
-    await tx
-      .delete(oauthGrantOrganizations)
-      .where(eq(oauthGrantOrganizations.grantId, grantId))
-    await tx
-      .delete(oauthAccessTokens)
-      .where(
-        and(
-          eq(oauthAccessTokens.referenceId, grantId),
-          eq(oauthAccessTokens.userId, userId),
-        ),
-      )
-    await tx
-      .delete(oauthRefreshTokens)
-      .where(
-        and(
-          eq(oauthRefreshTokens.referenceId, grantId),
-          eq(oauthRefreshTokens.userId, userId),
-        ),
-      )
-    await tx
-      .delete(oauthConsents)
-      .where(
-        and(
-          eq(oauthConsents.referenceId, grantId),
-          eq(oauthConsents.userId, userId),
-        ),
-      )
-  })
-}
-
-/**
  * The Better Auth `referenceId` for this user and client. Better Auth calls
  * the consent hook on authorize, on consent, and after sign-in; it finds the
  * consent row by this value.
@@ -322,9 +276,10 @@ export async function setConnectedAppOrganizations(input: {
 }
 
 /**
- * Revoke one of the user's consents. A grant goes through `revokeOAuthGrant`.
- * A legacy consent (an org-id reference that many users share) deletes only
- * this user's consent and the tokens of that user and client.
+ * Revoke one of the user's consents: this user's consent and the tokens of
+ * that user and client, and the org set of a grant. Many users share a legacy
+ * org-id reference, and their rows stay. A JWT access token that is still
+ * valid is then refused ({@link isConnectionInPlace}).
  */
 export async function revokeConnectedApp(input: {
   userId: string
@@ -333,14 +288,16 @@ export async function revokeConnectedApp(input: {
   const { userId, consentId } = input
   const consent = await ownConsent(userId, consentId)
   if (!consent) return false
-  if (consent.referenceId && isOAuthGrantId(consent.referenceId)) {
-    await revokeOAuthGrant({ grantId: consent.referenceId, userId })
-    return true
-  }
-  const key = { userId, ...consent }
+  const { referenceId } = consent
   await getSystemDb().transaction(async (tx) => {
+    if (referenceId && isOAuthGrantId(referenceId))
+      await tx
+        .delete(oauthGrantOrganizations)
+        .where(eq(oauthGrantOrganizations.grantId, referenceId))
     for (const table of [oauthAccessTokens, oauthRefreshTokens, oauthConsents])
-      await tx.delete(table).where(connectionRows(table, key))
+      await tx
+        .delete(table)
+        .where(connectionRows(table, { userId, ...consent }))
   })
   return true
 }

@@ -387,6 +387,20 @@ describe("a ban (Postgres)", () => {
     await setBan(false)
   })
 
+  it.each(["OAuth JWT access token", "OAuth opaque access token"])(
+    "does not let an %s through when the read of its consent fails",
+    async (kind) => {
+      const headers = credentials[kind] ?? {}
+      expect((await call(headers)).status).toBe(200)
+      await withFailedConsentReads(async () => {
+        const response = await call(headers)
+        expect(response.status).toBe(500)
+        expect(await response.text()).not.toContain(seed.userId)
+      })
+      expect((await call(headers)).status).toBe(200)
+    },
+  )
+
   it("refuses a new session to a banned user, and clears a ban that ended", async () => {
     await setBan(true)
     const refused = await signIn()

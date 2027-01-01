@@ -33,7 +33,6 @@ import { getAuth } from "./config.js"
 import {
   resolveOAuthGrantReference,
   revokeConnectedApp,
-  revokeOAuthGrant,
   setOrganizations,
 } from "./oauth-grants.js"
 import { isOAuthGrantId, oauthAccessTokenClaims } from "./oauth-organization.js"
@@ -234,7 +233,8 @@ describe("multi-org grants (Postgres)", () => {
 
   it("denies every org after the grant is revoked", async () => {
     const grantId = await newGrant([orgA.id, orgB.id])
-    await revokeOAuthGrant({ grantId, userId })
+    const consentId = await addConsent(grantId)
+    await revokeConnectedApp({ userId, consentId })
     expect(await resolveCallOrg(oauth(grantId), orgA.slug)).toEqual({
       ok: false,
       error: "org_not_found",
@@ -516,21 +516,14 @@ describe("multi-org grants (Postgres)", () => {
     })
   })
 
-  describe("revokeOAuthGrant", () => {
-    it("refuses a legacy org id reference", async () => {
-      await expect(
-        revokeOAuthGrant({ grantId: orgA.id, userId }),
-      ).rejects.toThrow()
-    })
-
+  describe("revokeConnectedApp", () => {
     it("deletes only the consents and tokens of that user", async () => {
       const grantId = await newGrant([orgA.id])
       const otherUserId = seedC?.userId ?? ""
       const db = getSystemDb()
-      for (const owner of [userId, otherUserId]) {
-        await addConsent(grantId, { userId: owner })
-      }
-      await revokeOAuthGrant({ grantId, userId })
+      const consentId = await addConsent(grantId)
+      await addConsent(grantId, { userId: otherUserId })
+      await revokeConnectedApp({ userId, consentId })
       const left = await db
         .select({ userId: oauthConsents.userId })
         .from(oauthConsents)
@@ -576,6 +569,15 @@ describe("multi-org grants (Postgres)", () => {
         withNetworkOrgContext,
       )
       app.post("/mcp", (c) => c.json({ orgId: c.get("orgId") }))
+      // A REST route of an organization, with the chain of `/api/v1/:orgSlug`.
+      app.use(
+        "/orgs/:orgSlug",
+        withCookieAuth,
+        withBearerAuth,
+        requireAuth,
+        withNetworkOrgContext,
+      )
+      app.get("/orgs/:orgSlug", (c) => c.json({ orgId: c.get("orgId") }))
       // A REST route that reads no organization.
       app.use("/me", withCookieAuth, withBearerAuth, requireAuth)
       app.get("/me", (c) => c.json({ userId: c.get("user")?.id }))
@@ -722,22 +724,37 @@ describe("multi-org grants (Postgres)", () => {
       return ((await response.json()) as { active?: boolean }).active
     }
 
-    const noOrg = async (token: string) =>
+    const rest = async (token: string, path: string) =>
       (
-        await createApp().request("http://backend.test/me", {
+        await createApp().request(`http://backend.test${path}`, {
           headers: { authorization: `Bearer ${token}` },
         })
       ).status
+    const restOrg = (token: string) => rest(token, `/orgs/${orgA.slug}`)
+    const noOrg = (token: string) => rest(token, "/me")
 
     /** The answer to one token on each kind of route. */
     const answers = async (token: string) => ({
-      org: (await call(token, orgA.slug)).status,
+      mcp: (await call(token, orgA.slug)).status,
+      restOrg: await restOrg(token),
       noOrg: await noOrg(token),
       userInfo: await userInfo(`Bearer ${token}`),
       active: await introspect(token),
     })
-    const live = { org: 200, noOrg: 200, userInfo: 200, active: true }
-    const refused = { org: 401, noOrg: 401, userInfo: 401, active: false }
+    const live = {
+      mcp: 200,
+      restOrg: 200,
+      noOrg: 200,
+      userInfo: 200,
+      active: true,
+    }
+    const refused = {
+      mcp: 401,
+      restOrg: 401,
+      noOrg: 401,
+      userInfo: 401,
+      active: false,
+    }
 
     const consentRow = (id: string) => eq(oauthConsents.id, id)
 
@@ -891,10 +908,11 @@ describe("multi-org grants (Postgres)", () => {
         expect(
           await consentReads(async () => (await call(token, orgA.slug)).json()),
         ).toEqual({ answer: { orgId: orgA.id }, reads: 1 })
-        expect(await consentReads(() => noOrg(token))).toEqual({
-          answer: 200,
-          reads: 1,
-        })
+        for (const route of [restOrg, noOrg])
+          expect(await consentReads(() => route(token))).toEqual({
+            answer: 200,
+            reads: 1,
+          })
         expect(await consentReads(() => userInfo(`Bearer ${token}`))).toEqual({
           answer: 200,
           reads: 1,

@@ -451,17 +451,6 @@ async function introspectedConnection(
   return stored && { ...stored, issuedAt }
 }
 
-/** False when the user revoked this connection. */
-async function isInPlace(
-  userId: string,
-  { clientId, referenceId }: TokenConnection,
-): Promise<boolean> {
-  return (
-    referenceId !== false &&
-    (await isConnectionInPlace({ userId, clientId, referenceId }))
-  )
-}
-
 /** Revoke each OAuth access and refresh token of the user. */
 async function revokeOAuthTokens(db: Db, userId: string, now: Date) {
   await db
@@ -540,9 +529,14 @@ export function refuseBannedOAuthSubjects(): BetterAuthPlugin {
               typeof sub !== "string" ||
               isBanned(user) ||
               !connection ||
+              connection.referenceId === false ||
               (connection.issuedAt !== undefined &&
                 (await isTokenRevoked(sub, connection.issuedAt))) ||
-              !(await isInPlace(sub, connection))
+              !(await isConnectionInPlace({
+                userId: sub,
+                clientId: connection.clientId,
+                referenceId: connection.referenceId,
+              }))
             if (!refused) return
             if (introspect) return ctx.json({ active: false })
             throw new APIError("UNAUTHORIZED", {

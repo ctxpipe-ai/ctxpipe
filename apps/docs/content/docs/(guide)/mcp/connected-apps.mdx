@@ -14,7 +14,7 @@ the page is at `https://app.ctxpipe.ai/.auth/account/connected-apps`. A
 self-hosted deployment uses the same path on its own origin.
 
 For each app, the page shows the client name, what it can do, and the
-organizations that it can read. **Read** is the normal access for an MCP client.
+organizations in its set. **Read** is the normal access for an MCP client.
 **Changes** shows only when you also ticked **Also allow changes** on the
 consent page.
 
@@ -27,9 +27,9 @@ run `list_workspaces` again.
 On the consent page, ctxpipe lists your organizations with check boxes. The
 organization of your current session is selected. Select at least one.
 
-An app can read only the organizations in its set. When you join a new
-organization, ctxpipe does not add it to the apps that you approved before.
-To change the set:
+An app with a set can read only the organizations in it. When you join a new
+organization, ctxpipe does not add it to the set of an app. An
+[older connection](#revoke-an-app) can have no set. To change the set:
 
 1. Choose **Edit organizations** for the app.
 2. Select or clear organizations.
@@ -43,11 +43,13 @@ Choose **Revoke** for the app. The app loses access at once, and it must ask you
 to authorize it again.
 
 An older connection shows **Reconnect to choose more organizations**. It has no
-set to edit: it can read one organization, or, if no organization was chosen for
-it, each organization that you are a member of. You can only revoke it.
+set to edit, and you can only revoke it. It can read the one organization that
+the page shows. When no organization was chosen for it, the page shows **No
+organizations**, and it can read each organization that you are a member of,
+also one that you join later.
 
-An app that your deployment lets skip the consent page is not in the list. You
-gave it no approval, so there is nothing to revoke.
+An app that your deployment lets skip the consent page is in the list only if
+you approved it on that page. Without your approval, there is nothing to revoke.
 
 ## When a tool says `org_not_found`
 
