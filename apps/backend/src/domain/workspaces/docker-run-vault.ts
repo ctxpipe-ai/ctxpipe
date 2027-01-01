@@ -9,7 +9,7 @@ import { listServedRepositoryPins } from "../../models/workspace-source-state.js
 import { log } from "../../observability/logger.js"
 import {
   type AgentVaultAccess,
-  AgentVaultUnavailableError,
+  AgentVaultSettingError,
   agentVaultAccess,
   openRunVault,
   type RunVault,
@@ -166,7 +166,7 @@ export async function openDockerRunVault(input: {
 }): Promise<DockerRunVault> {
   const access = input.access ?? agentVaultAccess()
   if (!access)
-    throw new AgentVaultUnavailableError(
+    throw new AgentVaultSettingError(
       "Docker chat sandboxes need Agent Vault (AGENT_VAULT_ADDR is not set)",
     )
   const githubRules = runGithubRules(input)

@@ -115,6 +115,51 @@ it.each(["nitro", "docker"] as const)(
   },
 )
 
+it.each([
+  [
+    "a setting that is missing",
+    { SANDBOX_PROVIDER: "nitro", AGENT_SANDBOX_CLUSTER: undefined },
+    "Nitro agent sandboxes are unavailable: AGENT_SANDBOX_CLUSTER is not set",
+  ],
+  [
+    "a Docker daemon that does not answer",
+    { SANDBOX_PROVIDER: "docker", DOCKER_HOST: "tcp://127.0.0.1:1" },
+    "Workspace chat sandboxes are unavailable: the Docker daemon is not reachable",
+  ],
+  [
+    "an error that is not ours",
+    { AGENT_VAULT_SANDBOX_PROXY_HOST: "not a host/" },
+    "Workspace chat is not available now. Try again later.",
+  ],
+])(
+  "gives a text of ctxpipe when a chat cannot start: %s",
+  { timeout: 30_000 },
+  async (_name, settings, error) => {
+    await withNativeChatFixture(async (f) => {
+      stubNitroEnv("http://agent-vault.test")
+      for (const [name, value] of Object.entries(settings))
+        vi.stubEnv(name, value)
+      try {
+        expect(
+          await warmTanstackWorkspaceChat({
+            conversationId: f.conversationId,
+            orgId: f.orgId,
+            orgSlug: f.orgSlug,
+            workspaceId: f.workspaceId,
+            desiredUrl: "https://github.com/ctxpipe-ai/ctxpipe.git",
+            desiredSha: f.sha,
+            defaultBranch: "main",
+            writeStatus: "read_only",
+            prompt: "prepare",
+          }),
+        ).toEqual({ ok: false, status: 503, error })
+      } finally {
+        vi.unstubAllEnvs()
+      }
+    })
+  },
+)
+
 it(
   "fails closed on nitro for a Workspace repository that is not on GitHub",
   { timeout: 30_000 },

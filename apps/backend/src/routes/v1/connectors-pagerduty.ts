@@ -61,6 +61,7 @@ import {
   serializePagerdutyPkceCookie,
   verifyPagerdutyOAuthState,
 } from "../../services/pagerduty/oauth-state.js"
+import { refuseGithubAccess } from "./refuse-github-access.js"
 
 const ErrorResponseSchema = z.object({ error: z.string() })
 const ConnectionIdQuerySchema = z.object({
@@ -596,7 +597,7 @@ async function loadPagerdutyServicesFromGit(input: {
       repositoryName: binding.repositoryName,
       githubConnectionId: binding.githubConnectionId,
       pullUrl: binding.pendingConfigPullUrl,
-    })
+    }).catch(refuseGithubAccess)
   }
   if (!branch && input.fallbackToTargetBranch) branch = binding.branch
   if (!branch) return []
@@ -609,7 +610,7 @@ async function loadPagerdutyServicesFromGit(input: {
         repositoryName: binding.repositoryName,
         githubConnectionId: binding.githubConnectionId,
         branch,
-      })
+      }).catch(refuseGithubAccess)
     )?.services ?? []
   )
 }

@@ -1,3 +1,5 @@
+import { createError } from "evlog"
+
 import { parseEnv } from "../../config/env.js"
 import { workspaceAllowsConversationEdits } from "./chat-sandbox-policy.js"
 import { baseBranchTip } from "./conversation-base.js"
@@ -52,7 +54,10 @@ export async function resolveWorkspaceChatTurnRuntime(input: {
     : null
   const defaultBranch = workspace?.desiredDefaultBranch?.trim() || "main"
   if (repoName && !workspace?.desiredDefaultBranch?.trim()) {
-    throw new Error("Workspace chat needs a captured default branch")
+    throw createError({
+      message: "Workspace chat needs a captured default branch",
+      status: 409,
+    })
   }
   const canEdit = workspaceAllowsConversationEdits(
     workspace?.writeStatus ?? "read_only",

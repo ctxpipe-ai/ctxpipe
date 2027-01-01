@@ -54,6 +54,7 @@ import {
   createLinearOAuthState,
   verifyLinearOAuthState,
 } from "../../services/linear/oauth-state.js"
+import { refuseGithubAccess } from "./refuse-github-access.js"
 
 const ErrorResponseSchema = z.object({ error: z.string() })
 const ConnectionIdQuerySchema = z.object({
@@ -623,7 +624,7 @@ async function loadLinearScopesFromGit(input: {
       repositoryName: binding.repositoryName,
       githubConnectionId: binding.githubConnectionId,
       pullUrl: binding.pendingConfigPullUrl,
-    })
+    }).catch(refuseGithubAccess)
   }
   if (!branch && input.fallbackToTargetBranch) branch = binding.branch
   if (!branch) return []
@@ -636,7 +637,7 @@ async function loadLinearScopesFromGit(input: {
         repositoryName: binding.repositoryName,
         githubConnectionId: binding.githubConnectionId,
         branch,
-      })
+      }).catch(refuseGithubAccess)
     )?.scopes ?? []
   )
 }
