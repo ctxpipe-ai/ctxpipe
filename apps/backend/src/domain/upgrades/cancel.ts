@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm"
 
-import { getSystemDb } from "../../db/client.js"
+import { withOrgDbContext } from "../../db/client.js"
 import {
   getWorkspaceUpgradeRow,
   transitionWorkspaceUpgradeRow,
@@ -69,13 +69,15 @@ async function cancelReingestRuns(input: {
   // Each upgrade run of the row has the idempotency key `<row id>:<approvedAt>`
   // (see `enqueueWorkspaceUpgradeReingest`). An upgrade run that ended can
   // still have repository runs that spend.
-  const runs = await getSystemDb().execute<{ id: string; active: boolean }>(sql`
-    select id, status in ('pending', 'running', 'sleeping') as active
-    from openworkflow.workflow_runs
-    where namespace_id = ${openWorkflowNamespaceId()}
-      and workflow_name = ${REINGEST_WORKFLOW_NAME}
-      and starts_with(idempotency_key, ${`${upgradeJobId(input.workspaceId, input.key)}:`})
-  `)
+  const runs = await withOrgDbContext(input.orgId, (db) =>
+    db.execute<{ id: string; active: boolean }>(sql`
+      select id, status in ('pending', 'running', 'sleeping') as active
+      from openworkflow.workflow_runs
+      where namespace_id = ${openWorkflowNamespaceId()}
+        and workflow_name = ${REINGEST_WORKFLOW_NAME}
+        and starts_with(idempotency_key, ${`${upgradeJobId(input.workspaceId, input.key)}:`})
+    `),
+  )
   for (const run of runs.rows) if (run.active) await cancelRun(run.id)
   for (const run of runs.rows)
     await cancelRepositoryRuns({ ...input, upgradeRunId: run.id })

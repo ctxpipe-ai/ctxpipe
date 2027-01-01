@@ -46,9 +46,6 @@ const READ_VIEWS: Record<string, string> = {
   audit_events: `SELECT id, occurred_at, action, outcome, actor_id, organization_id, target_id, role FROM public.audit_events`,
 }
 
-/** Only these jobs, which the worker runs (openworkflow/workflows/admin.ts). */
-const ADMIN_RUN = `"workflow_name" LIKE 'admin.%'`
-
 /**
  * Whether the migrate role has a direct membership in the console role that
  * gives its rights or SET ROLE. The ADMIN OPTION that the creator of a role
@@ -82,8 +79,9 @@ async function dropConsoleMembership(client: PoolClient): Promise<void> {
  * - the schema `console` for its own state, owned by it,
  * - read views, with no secret column, in the schema `console_read`,
  * - INSERT and SELECT on `openworkflow.workflow_runs`, limited by row-level
- *   security to the `admin.*` jobs. Every other role keeps every row. The
- *   table owner (migrate) is not subject to the policy.
+ *   security to the `admin.*` jobs (`console_admin_runs_only`,
+ *   which `provisionJobHistoryPolicies` makes before this step). The table
+ *   owner (migrate) is not subject to the policy.
  *
  * Runs as the table owner, after the OpenWorkflow migrations. Each step is
  * idempotent, and the migrate role ends with no membership in the console
@@ -179,30 +177,6 @@ export async function provisionConsoleRole(pool: Pool): Promise<void> {
     await client.query(
       `GRANT SELECT, INSERT ON openworkflow.workflow_runs TO ${role}`,
     )
-    // One policy for every role, so that it names no role: a dump and
-    // restore of the database (`copy-database.ts`) needs no role. Every role
-    // but the console keeps every row. The console reads only admin runs,
-    // and inserts only a new one: no worker, no parent, no attempt yet. A
-    // statement on the table takes a lock that stops the worker, so it runs
-    // only when the policy is missing.
-    const existing = await client.query(
-      "SELECT 1 FROM pg_catalog.pg_policies WHERE schemaname = 'openworkflow' AND tablename = 'workflow_runs' AND policyname = 'console_admin_runs_only'",
-    )
-    const notConsole = `current_user <> '${CONSOLE_ROLE_NAME}'`
-    if (existing.rowCount === 0)
-      await client.query(
-        `CREATE POLICY console_admin_runs_only ON openworkflow.workflow_runs
-         AS PERMISSIVE FOR ALL TO PUBLIC
-         USING (${notConsole} OR ${ADMIN_RUN})
-         WITH CHECK (${notConsole} OR (${ADMIN_RUN} AND "status" = 'pending' AND "attempts" = 0 AND "worker_id" IS NULL AND "parent_step_attempt_id" IS NULL))`,
-      )
-    const rls = await client.query<{ on: boolean }>(
-      "SELECT relrowsecurity AS on FROM pg_catalog.pg_class WHERE oid = 'openworkflow.workflow_runs'::regclass",
-    )
-    if (!rls.rows[0]?.on)
-      await client.query(
-        "ALTER TABLE openworkflow.workflow_runs ENABLE ROW LEVEL SECURITY",
-      )
     // REVOKE only warns when another role granted the membership.
     if (await holdsConsoleRole(client))
       throw new Error(
