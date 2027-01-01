@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process"
+import { randomUUID } from "node:crypto"
 import { mkdtemp, readdir, readFile, writeFile } from "node:fs/promises"
 import { createServer, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
@@ -102,6 +103,8 @@ const ORG = "org_sandboxpath"
 type TaskState = "running" | "exit0" | "exitLate" | "noCapacity"
 let taskState: TaskState
 let runner: (configUrl: string) => Promise<void>
+/** The task definition of each RunTask call. */
+const startedTasks: string[] = []
 let recorded: Record<TaskState | "runtask", Record<string, unknown>>
 let s3: Awaited<ReturnType<typeof startS3Server>>
 let ecs: Server
@@ -114,12 +117,14 @@ function ecsServer(): Server {
     request.on("end", () => {
       const action = String(request.headers["x-amz-target"]).split(".")[1]
       const body = JSON.parse(Buffer.concat(chunks).toString() || "{}") as {
+        taskDefinition?: string
         overrides?: {
           containerOverrides: Array<{ environment: Array<{ value: string }> }>
         }
       }
       let answer: unknown
       if (action === "RunTask") {
+        startedTasks.push(body.taskDefinition ?? "")
         void runner(
           body.overrides?.containerOverrides[0]?.environment[0]?.value ?? "",
         )
@@ -246,6 +251,12 @@ beforeAll(async () => {
   const who = ["-c", "user.email=t@example.com", "-c", "user.name=t"]
   await git([...who, "add", "."], work)
   await git([...who, "commit", "-qm", "c"], work)
+  // A repository of documents: no language that a SCIP indexer reads.
+  await git(["checkout", "-q", "--orphan", "documents"], work)
+  await git(["rm", "-rfq", "."], work)
+  await writeFile(join(work, "notes.md"), "# Notes\n")
+  await git([...who, "add", "."], work)
+  await git([...who, "commit", "-qm", "d"], work)
   shared = join(root, "shared.git")
   await git(["clone", "-q", "--bare", work, shared])
 })
@@ -261,6 +272,7 @@ beforeEach(() => {
   taskState = "running"
   events.length = 0
   jobStarts.length = 0
+  startedTasks.length = 0
   spans.reset()
 })
 
@@ -278,11 +290,14 @@ afterAll(async () => {
   await removeJobTrees([repoCache])
 })
 
-async function context(repoId: string): Promise<IndexPhaseRepoContext> {
+async function context(
+  repoId: string,
+  branch = "main",
+): Promise<IndexPhaseRepoContext> {
   const checkoutKey = `rev:${"c".repeat(40)}`
   await prepareRepositoryScope(ORG, repoId)
   const checkout = repoCheckoutPath(ORG, repoId, "checkout")
-  await git(["worktree", "add", "-q", "--detach", checkout, "main"], shared)
+  await git(["worktree", "add", "-q", "--detach", checkout, branch], shared)
   return {
     // A revision key writes no repository step, so no database is needed.
     db: {} as Db,
@@ -301,6 +316,43 @@ async function context(repoId: string): Promise<IndexPhaseRepoContext> {
 }
 
 const goIndex = encodeScipIndex({ documents: [{ relativePath: "main.go" }] })
+
+describe("the task definition of an index run", () => {
+  const small = "index-sandbox-zoekt-run"
+
+  it.each([
+    [
+      "the small image, for a checkout with no SCIP language",
+      "documents",
+      small,
+      small,
+    ],
+    [
+      "the full image, for a checkout with a SCIP language",
+      "main",
+      small,
+      "index-sandbox-run",
+    ],
+    [
+      "the full image, when the deploy has no small image",
+      "documents",
+      undefined,
+      "index-sandbox-run",
+    ],
+  ])("is %s", async (_case, branch, zoektFamily, expected) => {
+    vi.stubEnv("INDEX_SANDBOX_ZOEKT_TASK_FAMILY", zoektFamily)
+    const ctx = await context(
+      `repo_${randomUUID().replaceAll("-", "")}`,
+      branch,
+    )
+    // The task ends with no instance: the test reads only which one started.
+    runner = async () => {
+      taskState = "noCapacity"
+    }
+    await expect(phaseZoekt(ctx, broker)).rejects.toThrow(/No instance/)
+    expect(new Set(startedTasks)).toEqual(new Set([expected]))
+  })
+})
 
 describe("the sandbox path of the index phases", () => {
   it("indexes the checkout in one sandbox run, with no in-container job", async () => {
