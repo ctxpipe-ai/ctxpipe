@@ -2,7 +2,12 @@ import { Hono } from "hono"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import type { AppEnv } from "../app/env.js"
-import { oauthAccessTokens, organizations, users } from "../db/schema/auth.js"
+import {
+  oauthAccessTokens,
+  oauthClients,
+  organizations,
+  users,
+} from "../db/schema/auth.js"
 import { orgApiKeyCreators } from "../db/schema/org_api_key_creators.js"
 import { userTokenCutoffs } from "../db/schema/user_token_cutoffs.js"
 
@@ -100,6 +105,7 @@ function createMockDb(input: {
   opaqueTokenRows?: Array<{
     token: string
     userId: string | null
+    clientId?: string
     sessionId: string | null
     referenceId?: string | null
     expiresAt: Date | null
@@ -165,6 +171,13 @@ function createMockDb(input: {
           if (table === userTokenCutoffs)
             return {
               where: vi.fn(() => ({ limit: vi.fn(async () => []) })),
+            }
+          // The connection of an OAuth access token is in place.
+          if (table === oauthClients)
+            return {
+              where: vi.fn(() => ({
+                limit: vi.fn(async () => [{ id: "oac_test" }]),
+              })),
             }
           if (table === orgApiKeyCreators)
             return {
@@ -832,6 +845,7 @@ describe("auth middleware composition", () => {
       payload: {
         sub: "user_oauth",
         sid: "sess_oauth",
+        azp: "client_oauth",
         [OAUTH_ORGANIZATION_CLAIM]: "org_bound",
       },
     })
@@ -875,6 +889,7 @@ describe("auth middleware composition", () => {
           token: "hashed-token",
           userId: "user_opaque",
           sessionId: "sess_opaque",
+          clientId: "client_oauth",
           referenceId: "org_bound",
           expiresAt: new Date(Date.now() + 60_000),
         },
@@ -916,6 +931,7 @@ describe("auth middleware composition", () => {
       payload: {
         sub: "user_offline",
         sid: "sess_deleted",
+        azp: "client_oauth",
         [OAUTH_ORGANIZATION_CLAIM]: "org_bound",
       },
     })
@@ -949,6 +965,7 @@ describe("auth middleware composition", () => {
           token: "hashed-token",
           userId: "user_offline",
           sessionId: "sess_deleted",
+          clientId: "client_oauth",
           referenceId: "org_bound",
           expiresAt: new Date(Date.now() + 60_000),
         },

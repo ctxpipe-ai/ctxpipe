@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm"
+import { and, asc, desc, eq, exists, inArray, isNull, or } from "drizzle-orm"
 
 import { getSystemDb } from "../db/client.js"
 import {
@@ -34,51 +34,6 @@ export async function setOrganizations(
       .insert(oauthGrantOrganizations)
       .values(
         organizationIds.map((organizationId) => ({ ...owner, organizationId })),
-      )
-  })
-}
-
-/**
- * Revoke one user's grant: its org set, and that user's consent and tokens.
- * A JWT access token that is still valid then resolves to an empty set, so
- * each call is denied. Only a grant id is accepted: a legacy org-id reference
- * is shared by many users and must not be deleted this way.
- */
-export async function revokeOAuthGrant(input: {
-  grantId: string
-  userId: string
-}): Promise<void> {
-  const { grantId, userId } = input
-  if (!isOAuthGrantId(grantId)) {
-    throw new Error("revokeOAuthGrant needs an OAuth grant id")
-  }
-  await getSystemDb().transaction(async (tx) => {
-    await tx
-      .delete(oauthGrantOrganizations)
-      .where(eq(oauthGrantOrganizations.grantId, grantId))
-    await tx
-      .delete(oauthAccessTokens)
-      .where(
-        and(
-          eq(oauthAccessTokens.referenceId, grantId),
-          eq(oauthAccessTokens.userId, userId),
-        ),
-      )
-    await tx
-      .delete(oauthRefreshTokens)
-      .where(
-        and(
-          eq(oauthRefreshTokens.referenceId, grantId),
-          eq(oauthRefreshTokens.userId, userId),
-        ),
-      )
-    await tx
-      .delete(oauthConsents)
-      .where(
-        and(
-          eq(oauthConsents.referenceId, grantId),
-          eq(oauthConsents.userId, userId),
-        ),
       )
   })
 }
@@ -218,6 +173,64 @@ export async function listConnectedApps(
   })
 }
 
+/** The rows of one user and client with one reference, which can be null. */
+function connectionRows(
+  table:
+    | typeof oauthConsents
+    | typeof oauthAccessTokens
+    | typeof oauthRefreshTokens,
+  key: { userId: string; clientId: string; referenceId: string | null },
+) {
+  return and(
+    eq(table.userId, key.userId),
+    eq(table.clientId, key.clientId),
+    key.referenceId === null
+      ? isNull(table.referenceId)
+      : eq(table.referenceId, key.referenceId),
+  )
+}
+
+/**
+ * Whether the connection of an access token is still in place: the consent of
+ * this user, client and reference is there. A client that skips the consent
+ * page has no consent to revoke, but a grant comes only from that page (a
+ * client can ask for it with `prompt=consent`), so a token that names a grant
+ * always needs its consent. A token with no client and no reference is from no
+ * connection.
+ */
+export async function isConnectionInPlace(connection: {
+  userId: string
+  clientId: string | null
+  referenceId: string | null
+}): Promise<boolean> {
+  const { userId, clientId, referenceId } = connection
+  if (!clientId) return referenceId === null
+  const db = getSystemDb()
+  const fromConsentPage = referenceId !== null && isOAuthGrantId(referenceId)
+  const [client] = await db
+    .select({ id: oauthClients.id })
+    .from(oauthClients)
+    .where(
+      and(
+        eq(oauthClients.clientId, clientId),
+        or(
+          fromConsentPage ? undefined : eq(oauthClients.skipConsent, true),
+          exists(
+            db.select({ id: oauthConsents.id }).from(oauthConsents).where(
+              connectionRows(oauthConsents, {
+                userId,
+                clientId,
+                referenceId,
+              }),
+            ),
+          ),
+        ),
+      ),
+    )
+    .limit(1)
+  return client !== undefined
+}
+
 /** The user's own consent, or null. */
 async function ownConsent(userId: string, consentId: string) {
   const [row] = await getSystemDb()
@@ -263,9 +276,10 @@ export async function setConnectedAppOrganizations(input: {
 }
 
 /**
- * Revoke one of the user's consents. A grant goes through `revokeOAuthGrant`.
- * A legacy consent (an org-id reference that many users share) deletes only
- * this user's consent and the tokens of that user and client.
+ * Revoke one of the user's consents: this user's consent and the tokens of
+ * that user and client, and the org set of a grant. Many users share a legacy
+ * org-id reference, and their rows stay. A JWT access token that is still
+ * valid is then refused ({@link isConnectionInPlace}).
  */
 export async function revokeConnectedApp(input: {
   userId: string
@@ -274,35 +288,16 @@ export async function revokeConnectedApp(input: {
   const { userId, consentId } = input
   const consent = await ownConsent(userId, consentId)
   if (!consent) return false
-  if (consent.referenceId && isOAuthGrantId(consent.referenceId)) {
-    await revokeOAuthGrant({ grantId: consent.referenceId, userId })
-    return true
-  }
-  const { clientId, referenceId } = consent
+  const { referenceId } = consent
   await getSystemDb().transaction(async (tx) => {
-    await tx
-      .delete(oauthAccessTokens)
-      .where(
-        and(
-          referenceId === null
-            ? isNull(oauthAccessTokens.referenceId)
-            : eq(oauthAccessTokens.referenceId, referenceId),
-          eq(oauthAccessTokens.userId, userId),
-          eq(oauthAccessTokens.clientId, clientId),
-        ),
-      )
-    await tx
-      .delete(oauthRefreshTokens)
-      .where(
-        and(
-          referenceId === null
-            ? isNull(oauthRefreshTokens.referenceId)
-            : eq(oauthRefreshTokens.referenceId, referenceId),
-          eq(oauthRefreshTokens.userId, userId),
-          eq(oauthRefreshTokens.clientId, clientId),
-        ),
-      )
-    await tx.delete(oauthConsents).where(eq(oauthConsents.id, consentId))
+    if (referenceId && isOAuthGrantId(referenceId))
+      await tx
+        .delete(oauthGrantOrganizations)
+        .where(eq(oauthGrantOrganizations.grantId, referenceId))
+    for (const table of [oauthAccessTokens, oauthRefreshTokens, oauthConsents])
+      await tx
+        .delete(table)
+        .where(connectionRows(table, { userId, ...consent }))
   })
   return true
 }

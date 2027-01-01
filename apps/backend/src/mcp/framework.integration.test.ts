@@ -28,6 +28,7 @@ import { generateObjectId } from "../lib/id.js"
 import { listLinkedRepositoryPins } from "../models/workspace-source-state.js"
 import { registerMcpRoutes } from "../routes/mcp.js"
 import { withTestRequestLogger } from "../test/hono-test-logger.js"
+import { addOAuthConsent } from "../test/oauth-consent.js"
 import {
   insertLinkedRepositoryRows,
   insertProjectedSourceRows,
@@ -804,6 +805,11 @@ describe("MCP tool framework (Postgres + MCP SDK Client)", () => {
     })
     try {
       await setOrganizations({ grantId }, [seed.orgId])
+      await addOAuthConsent({
+        userId: seed.userId,
+        clientId,
+        referenceId: grantId,
+      })
       await db.insert(oauthAccessTokens).values({
         id: generateObjectId("oat"),
         token: createHash("sha256").update(token).digest("base64url"),
