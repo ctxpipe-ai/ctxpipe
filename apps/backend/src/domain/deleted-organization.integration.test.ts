@@ -3,15 +3,22 @@ import { resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { config } from "dotenv"
-import { eq } from "drizzle-orm"
+import { eq, sql } from "drizzle-orm"
 import { afterAll, beforeAll, expect, it } from "vitest"
 
 import { withOrgIdContext } from "../auth/withAuth.js"
-import { closeDb, getSystemDb, initDb } from "../db/client.js"
+import { closeDb, getSystemDb, initDb, withOrgDbContext } from "../db/client.js"
 import { oauthResources, organizations, users } from "../db/schema/auth.js"
-import { saveConversationSync } from "../models/conversation-turn-changes.js"
+import { sandboxLocks } from "../db/schema/sandbox-locks.js"
+import {
+  listConversationSyncs,
+  listConversationTurnChanges,
+  saveConversationSync,
+  saveConversationTurnChanges,
+} from "../models/conversation-turn-changes.js"
 import { deleteWorkspace } from "../models/workspaces.js"
 import { asOwner } from "../test/as-owner.js"
+import { leaseKey } from "./workspaces/merge-lease.js"
 
 const here = fileURLToPath(new URL(".", import.meta.url))
 config({ path: resolve(here, "../../.env.local"), quiet: true })
@@ -119,11 +126,11 @@ async function seedOrg() {
     "workspaces.slug": quote(mark),
   }
   const tables = orgTables()
-  const ids = new Map<string, string>()
+  const added = new Set<string>()
   const statements: string[] = []
   const add = (table: string) => {
-    if (ids.has(table)) return
-    ids.set(table, `${table}_${mark}`)
+    if (added.has(table)) return
+    added.add(table)
     const values = new Map<string, string>()
     for (const column of columns.filter((c) => c.table === table)) {
       const { name, type, parent } = column
@@ -184,9 +191,19 @@ async function rowsOf(mark: string): Promise<Record<string, string[]>> {
 
 it("the delete of a Workspace keeps no row that names it, and no change record of its chats", async () => {
   const { orgId, mark } = await seedOrg()
+  const workspaceId = `workspaces_${mark}`
+  const chat = { orgId, conversationId: `conversations_${mark}` }
+  // The seed cannot know this key: no column of the table names a Workspace.
+  await withOrgDbContext(orgId, (db) =>
+    db.insert(sandboxLocks).values({
+      orgId,
+      key: leaseKey(workspaceId),
+      owner: "run",
+      expiresAt: sql`'infinity'`,
+    }),
+  )
   await saveConversationSync({
-    orgId,
-    conversationId: `conversations_${mark}`,
+    ...chat,
     sync: {
       trigger: "sync",
       branch: "chat",
@@ -197,15 +214,30 @@ it("the delete of a Workspace keeps no row that names it, and no change record o
       syncedAt: new Date().toISOString(),
     },
   })
-  const records = async () =>
-    (await rowsOf(mark))["public.chat_metadata"]?.filter((row) =>
-      row.includes(`conversations_${mark}:a1`),
-    )
-  expect(await records()).toHaveLength(1)
+  await saveConversationTurnChanges({
+    ...chat,
+    changes: {
+      runId: "run",
+      turn: 1,
+      startTree: "t1",
+      endTree: "t2",
+      finishedAt: 1,
+      files: [],
+    },
+  })
+  expect(Object.keys(await rowsOf(workspaceId))).toEqual(
+    expect.arrayContaining([
+      "public.sandbox_locks",
+      "public.workspace_merge_waiters",
+    ]),
+  )
+  expect(await listConversationSyncs(chat)).toHaveLength(1)
+  expect(await listConversationTurnChanges(chat)).toHaveLength(1)
 
   await withOrgIdContext({ id: orgId, slug: mark }, () =>
-    deleteWorkspace(mark, `workspaces_${mark}`),
+    deleteWorkspace(mark, workspaceId),
   )
-  expect(await records()).toEqual([])
-  expect(await rowsOf(`workspaces_${mark}`)).toEqual({})
+  expect(await rowsOf(workspaceId)).toEqual({})
+  expect(await listConversationSyncs(chat)).toEqual([])
+  expect(await listConversationTurnChanges(chat)).toEqual([])
 })

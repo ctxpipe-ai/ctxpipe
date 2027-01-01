@@ -38,7 +38,7 @@ import {
 import { OPEN_RUN_STATUSES } from "../workspace-sources/sync-events.js"
 
 /** The key of the lease of a Workspace. */
-function leaseKey(workspaceId: string): string {
+export function leaseKey(workspaceId: string): string {
   return `workspace-semantic-merge:${workspaceId}`
 }
 
