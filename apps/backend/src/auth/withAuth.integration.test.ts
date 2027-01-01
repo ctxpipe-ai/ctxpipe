@@ -22,6 +22,7 @@ import {
   contextStorage,
   withTestRequestLogger,
 } from "../test/hono-test-logger.js"
+import { addOAuthConsent } from "../test/oauth-consent.js"
 import {
   requireAuth,
   withBearerAuth,
@@ -71,6 +72,7 @@ describeWithDatabase("auth attribution (Postgres)", () => {
       updatedAt: new Date(),
       userId,
     })
+    await addOAuthConsent({ userId, clientId, referenceId: orgId })
     await db.insert(oauthAccessTokens).values({
       id: generateObjectId("oat"),
       token: createHash("sha256").update(opaqueToken).digest("base64url"),

@@ -34,9 +34,10 @@ import {
   MCP_READ_SCOPE,
   quoteHeaderValue,
 } from "./mcp-scopes.js"
+import { isConnectionInPlace } from "./oauth-grants.js"
 import {
-  OAUTH_GRANT_CLAIM,
-  OAUTH_ORGANIZATION_CLAIM,
+  readOAuthClientClaim,
+  readOAuthReferenceClaim,
 } from "./oauth-organization.js"
 
 /** Seconds — small skew between issuers, clients, and this server (Better Auth / jose guidance). */
@@ -638,21 +639,6 @@ export const withOrgApiKeyAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
   return next()
 }
 
-/**
- * The grant reference of a JWT access token: the grant id claim, else the
- * legacy org id claim, else null. `false` when a claim is present but invalid.
- */
-function readOAuthReferenceClaim(
-  payload: Record<string, unknown>,
-): string | null | false {
-  for (const claim of [OAUTH_GRANT_CLAIM, OAUTH_ORGANIZATION_CLAIM]) {
-    const value = payload[claim]
-    if (value === undefined) continue
-    return typeof value === "string" && value.length > 0 ? value : false
-  }
-  return null
-}
-
 async function authenticateBearer(
   c: Context<AppEnv>,
   next: Next,
@@ -674,6 +660,14 @@ async function authenticateBearer(
     if (opaque) {
       const banned = refuseBannedUser(c, opaque.user)
       if (banned) return banned
+      if (
+        !(await isConnectionInPlace({
+          userId: opaque.user.id,
+          clientId: opaque.oauthClientId,
+          referenceId: opaque.oauthReferenceId,
+        }))
+      )
+        return unauthorized(c, "token_revoked", "The access token was revoked")
       c.set("personalApiKeyId", null)
       c.set("session", opaque.session)
       c.set("user", opaque.user)
@@ -869,8 +863,17 @@ async function authenticateBearer(
   if (tokenSessionContext) {
     const banned = refuseBannedUser(c, tokenSessionContext.user)
     if (banned) return banned
-    // No row can revoke a JWT: a ban sets a time before which none counts.
+    // A ban writes a time, and a JWT from before it does not count.
     if (await isTokenRevoked(tokenSessionContext.user.id, payload.iat))
+      return unauthorized(c, "token_revoked", "The access token was revoked")
+    const clientId = readOAuthClientClaim(payload)
+    if (
+      !(await isConnectionInPlace({
+        userId: tokenSessionContext.user.id,
+        clientId,
+        referenceId: oauthReferenceClaim,
+      }))
+    )
       return unauthorized(c, "token_revoked", "The access token was revoked")
     c.set("personalApiKeyId", null)
     c.set("session", tokenSessionContext.session)
@@ -880,10 +883,7 @@ async function authenticateBearer(
       "oauthScopes",
       typeof payload.scope === "string" ? payload.scope.split(" ") : [],
     )
-    const clientIdClaim = payload.client_id ?? payload.azp
-    if (typeof clientIdClaim === "string" && clientIdClaim.length > 0) {
-      c.set("oauthClientId", clientIdClaim)
-    }
+    if (clientId) c.set("oauthClientId", clientId)
     applyPrincipalAttribution(c, "oauth")
     return next()
   }

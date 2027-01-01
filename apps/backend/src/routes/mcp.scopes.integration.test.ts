@@ -26,6 +26,7 @@ import { generateObjectId } from "../lib/id.js"
 import { registerMcpTools } from "../mcp/tools.js"
 import { handleMcpTransportRequest } from "../mcp/transport.js"
 import { withTestRequestLogger } from "../test/hono-test-logger.js"
+import { addOAuthConsent } from "../test/oauth-consent.js"
 import { registerAuthRoutes } from "./auth.js"
 
 /** The shipped read tools. `listToolNames` sorts, so this list is sorted too. */
@@ -339,6 +340,11 @@ describe("MCP scopes (Postgres)", () => {
       createdAt: new Date(),
       updatedAt: new Date(),
       userId: s.userId,
+    })
+    await addOAuthConsent({
+      userId: s.userId,
+      clientId,
+      referenceId: s.orgId,
     })
     await db.insert(oauthAccessTokens).values({
       id: generateObjectId("oat"),

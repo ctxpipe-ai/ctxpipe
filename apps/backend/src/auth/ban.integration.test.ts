@@ -8,6 +8,7 @@ import type { Workflow } from "openworkflow"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { cleanupSeededOrg, type SeededOrg, seedOrg } from "../../test/db.js"
+import { createApp as createProductApp } from "../app/app.js"
 import type { AppEnv } from "../app/env.js"
 import { parseEnv } from "../config/env.js"
 import { getSystemDb } from "../db/client.js"
@@ -18,6 +19,7 @@ import {
   members,
   oauthAccessTokens,
   oauthClients,
+  oauthConsents,
   oauthRefreshTokens,
   sessions,
   users,
@@ -30,7 +32,9 @@ import {
   adminDeleteUser,
 } from "../openworkflow/workflows/admin.js"
 import { registerAuthRoutes } from "../routes/auth.js"
+import { asOwner } from "../test/as-owner.js"
 import { withTestRequestLogger } from "../test/hono-test-logger.js"
+import { addOAuthConsent } from "../test/oauth-consent.js"
 import { endSessionOfBannedUser } from "./ban.js"
 import { DEVICE_LOGIN_CLIENT_ID, getAuth } from "./config.js"
 import {
@@ -255,6 +259,19 @@ describe("a ban (Postgres)", () => {
     ]
   }
 
+  /**
+   * Runs `run` while each read of a consent fails: the table has another name.
+   * The test files run one after the other, so no other test reads it then.
+   */
+  async function withFailedConsentReads(run: () => Promise<void>) {
+    await asOwner("ALTER TABLE oauth_consents RENAME TO consents_away")
+    try {
+      await run()
+    } finally {
+      await asOwner("ALTER TABLE consents_away RENAME TO oauth_consents")
+    }
+  }
+
   function signIn() {
     return getAuth().api.signInEmail({
       body: { email: seed.email, password: PASSWORD },
@@ -281,6 +298,11 @@ describe("a ban (Postgres)", () => {
 
     // An opaque access token, as an OAuth client without a JWT gets it.
     const opaque = `opaque_${randomUUID()}`
+    await addOAuthConsent({
+      userId: seed.userId,
+      clientId: oauthClientId,
+      referenceId: seed.orgId,
+    })
     await db.insert(oauthAccessTokens).values({
       id: generateObjectId("oat"),
       token: createHash("sha256").update(opaque).digest("base64url"),
@@ -365,6 +387,36 @@ describe("a ban (Postgres)", () => {
     expect(await accepted()).toEqual(all(200))
     await setBan(false)
   })
+
+  it.each(["OAuth JWT access token", "OAuth opaque access token"])(
+    "does not let an %s through when the read of its consent fails",
+    async (kind) => {
+      const headers = credentials[kind] ?? {}
+      const productApp = createProductApp()
+      const workspaces = () =>
+        productApp.request(`${baseUrl}/${seed.orgSlug}/api/v1/workspaces`, {
+          headers,
+        })
+      expect((await call(headers)).status).toBe(200)
+      expect((await workspaces()).status).toBe(200)
+      await withFailedConsentReads(async () => {
+        expect((await call(headers)).status).toBe(500)
+        for (const response of [
+          await workspaces(),
+          await productApp.request(`${baseUrl}/mcp`, {
+            method: "POST",
+            headers,
+          }),
+        ]) {
+          expect(response.status).toBe(500)
+          expect(await response.json()).toEqual({
+            message: "Internal server error",
+          })
+        }
+      })
+      expect((await call(headers)).status).toBe(200)
+    },
+  )
 
   it("refuses a new session to a banned user, and clears a ban that ended", async () => {
     await setBan(true)
@@ -564,19 +616,45 @@ describe("a ban (Postgres)", () => {
     const { access_token: sessionless } = (await refreshed.json()) as {
       access_token: string
     }
+    const requestIntrospection = () =>
+      app.request(`${baseUrl}/.auth/api/v1/auth/oauth2/introspect`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          token: sessionless,
+          token_type_hint: "access_token",
+          client_id: client.clientId,
+          client_secret: clientSecret,
+        }).toString(),
+      })
     const introspect = async () =>
-      (await (
-        await app.request(`${baseUrl}/.auth/api/v1/auth/oauth2/introspect`, {
-          method: "POST",
-          headers: { "content-type": "application/x-www-form-urlencoded" },
-          body: new URLSearchParams({
-            token: sessionless,
-            token_type_hint: "access_token",
-            client_id: client.clientId,
-            client_secret: clientSecret,
-          }).toString(),
-        })
-      ).json()) as { active: boolean }
+      (await (await requestIntrospection()).json()) as { active: boolean }
+    expect(await introspect()).toMatchObject({ active: true })
+
+    // A failed read of the consent gives no answer about the token.
+    const transports = userInfoTransports(`Bearer ${sessionless}`)
+    for (const transport of transports)
+      expect((await transport()).status, "user info").toBe(200)
+    await withFailedConsentReads(async () => {
+      for (const request of [...transports, requestIntrospection]) {
+        const response = await request()
+        expect(response.status).toBe(500)
+        const body = await response.text()
+        expect(body).not.toContain(seed.userId)
+        expect(body).not.toContain(seed.email)
+        expect(body).not.toContain('"active":true')
+      }
+    })
+    expect(await introspect()).toMatchObject({ active: true })
+
+    // A revoked connection: its consent is gone.
+    const connection = eq(oauthConsents.clientId, client.clientId)
+    const consents = await getSystemDb()
+      .delete(oauthConsents)
+      .where(connection)
+      .returning()
+    expect(await introspect()).toEqual({ active: false })
+    await getSystemDb().insert(oauthConsents).values(consents)
     expect(await introspect()).toMatchObject({ active: true })
 
     // The organization keeps no member, so the job deletes no organization.
