@@ -1,12 +1,17 @@
 import { sql } from "drizzle-orm"
 import { BackendPostgres } from "openworkflow/postgres"
 import postgres from "postgres"
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { openWorkflowNamespaceId } from "../openworkflow/namespace.js"
 import { asOwner } from "../test/as-owner.js"
 import { planNodes } from "../test/plan-nodes.js"
 import { closeDb, getSystemDb, initDb, withOrgDbContext } from "./client.js"
+// Imported here so that a change of the policies always selects this test. The
+// selector keeps a test that imports a changed file and runs its changed lines:
+// the migrate of `resetTestDatabase` runs them in this process.
+import "./provision-job-history-policies.js"
+import { dropTestDatabase, resetTestDatabase } from "./test-database.js"
 
 const suffix = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
 const namespace = openWorkflowNamespaceId()
@@ -23,9 +28,18 @@ const ids = (result: { rows: { id: string }[] }) =>
 const allRuns = sql`select id from openworkflow.workflow_runs where namespace_id = ${namespace}`
 const allSteps = sql`select id from openworkflow.step_attempts where namespace_id = ${namespace}`
 
+/** A new database, with the policies of this checkout. */
+let databaseUrl: string
+
 beforeAll(async () => {
   if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required")
-  initDb(process.env.DATABASE_URL)
+  const url = new URL(process.env.DATABASE_URL)
+  url.pathname = `/ctxpipe_test_jobs_${suffix}`
+  databaseUrl = url.toString()
+  // `asOwner` and the polls read it.
+  vi.stubEnv("DATABASE_URL", databaseUrl)
+  await resetTestDatabase(databaseUrl)
+  initDb(databaseUrl)
   await asOwner(`
     INSERT INTO openworkflow.workflow_runs
       (namespace_id, id, workflow_name, status, config, input, attempts, created_at, updated_at)
@@ -43,11 +57,9 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
-  await asOwner(`
-    DELETE FROM openworkflow.step_attempts WHERE namespace_id = '${namespace}' AND workflow_run_id LIKE 'run_%${suffix}';
-    DELETE FROM openworkflow.workflow_runs WHERE namespace_id = '${namespace}' AND id LIKE 'run_%${suffix}';
-  `)
   await closeDb()
+  if (databaseUrl) await dropTestDatabase(databaseUrl)
+  vi.unstubAllEnvs()
 })
 
 describe("the job history under row-level security", () => {
@@ -136,13 +148,6 @@ describe("the plans of the workers' polls", () => {
       FROM generate_series(1, 5000) g, generate_series(1, 4) s;
       ANALYZE openworkflow.workflow_runs;
       ANALYZE openworkflow.step_attempts;
-    `)
-  })
-
-  afterAll(async () => {
-    await asOwner(`
-      DELETE FROM openworkflow.step_attempts WHERE namespace_id = '${namespace}_plan';
-      DELETE FROM openworkflow.workflow_runs WHERE namespace_id = '${namespace}_plan';
     `)
   })
 
