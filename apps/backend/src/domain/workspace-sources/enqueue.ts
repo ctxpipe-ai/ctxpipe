@@ -4,7 +4,11 @@ import { isDeepStrictEqual } from "node:util"
 import { sql } from "drizzle-orm"
 
 import { withOrgIdContext } from "../../auth/withAuth.js"
-import { assertNotInOrgDbContext, getSystemDb } from "../../db/client.js"
+import {
+  assertNotInOrgDbContext,
+  getSystemDb,
+  withOrgDbContext,
+} from "../../db/client.js"
 import {
   isRepositoryRename,
   lastGoodTarget,
@@ -157,15 +161,17 @@ export async function requestConnectionSourcesSync(input: {
   if (!provider) return false
   const keyPrefix = `workspace-sources:${input.connectionId}:sync-now:`
   const last = (
-    await getSystemDb().execute<{ id: string; recent: boolean }>(sql`
-      select id, created_at > ${new Date(input.now.getTime() - 60_000)} as recent
-      from openworkflow.workflow_runs
-      where namespace_id = ${openWorkflowNamespaceId()}
-        and workflow_name = ${workspaceSourcesSync.spec.name}
-        and starts_with(idempotency_key, ${keyPrefix})
-      order by created_at desc, id desc
-      limit 1
-    `)
+    await withOrgDbContext(input.orgId, (db) =>
+      db.execute<{ id: string; recent: boolean }>(sql`
+        select id, created_at > ${new Date(input.now.getTime() - 60_000)} as recent
+        from openworkflow.workflow_runs
+        where namespace_id = ${openWorkflowNamespaceId()}
+          and workflow_name = ${workspaceSourcesSync.spec.name}
+          and starts_with(idempotency_key, ${keyPrefix})
+        order by created_at desc, id desc
+        limit 1
+      `),
+    )
   ).rows[0]
   if (last?.recent) return true
   await enqueueConnectionSourcesSync({

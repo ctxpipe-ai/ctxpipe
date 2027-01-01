@@ -12,12 +12,13 @@ import { clearRetiredWriteStepOutputs } from "./clear-retired-write-step-outputs
 import { migrateOpenWorkflow } from "./migrate-openworkflow.js"
 import { APP_ROLE_NAME, provisionAppRole } from "./provision-app-role.js"
 import { provisionConsoleRole } from "./provision-console-role.js"
+import { provisionJobHistoryPolicies } from "./provision-job-history-policies.js"
 import { reconcileConnectionDirectory } from "./reconcile-connection-directory.js"
 
 /**
  * The one migrate sequence for hosted, Compose, CDK and local dev. Run it as the
  * table owner. Steps: app role, Drizzle, OpenWorkflow, every backfill, grants, the
- * console role.
+ * policies of the job history, the console role.
  * Each step is idempotent, so a second run changes nothing.
  */
 export async function runMigrations(options: {
@@ -92,7 +93,8 @@ export async function runMigrations(options: {
 
     // Again after the migrations, for the tables and schemas they added.
     await provisionAppRole(pool, undefined, roleName)
-    // After OpenWorkflow's migrations: it limits access to their runs table.
+    // After OpenWorkflow's migrations: both limit access to their tables.
+    await provisionJobHistoryPolicies(pool)
     await provisionConsoleRole(pool)
   } catch (error) {
     if (!(error instanceof LockRetriesExhaustedError) && isLockTimeout(error))

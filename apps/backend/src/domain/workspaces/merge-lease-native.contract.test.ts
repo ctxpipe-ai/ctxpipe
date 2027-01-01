@@ -261,7 +261,7 @@ it(
           // A merge of another Workspace that runs (it waits to start).
           const running = await f.runner.runWorkflow(
             { name: `merge-lease-other-${f.id}` },
-            {},
+            { orgId: f.org.id },
             { availableAt: new Date(Date.now() + 60 * 60 * 1000) },
           )
           expect(
@@ -272,7 +272,7 @@ it(
             }),
           ).toMatchObject({ taken: true })
           // A merge of this Workspace that ended without its release.
-          const done = await f.runner.runWorkflow(ended, {})
+          const done = await f.runner.runWorkflow(ended, { orgId: f.org.id })
           await done.result({ timeoutMs: 15_000 })
           await takeWorkspaceMergeLease({
             orgId: f.org.id,
@@ -370,7 +370,7 @@ it(
 async function holdLease(f: NativeHydrationFixture) {
   const holder = await f.runner.runWorkflow(
     { name: `merge-lease-holder-${f.id}` },
-    {},
+    { orgId: f.org.id },
     { availableAt: new Date(Date.now() + 60 * 60 * 1000) },
   )
   await takeWorkspaceMergeLease({

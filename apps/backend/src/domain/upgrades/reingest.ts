@@ -441,15 +441,21 @@ export async function reingestTurn(input: {
 }
 
 /** The runs of an ingestion v2 run tree that have not ended, the run first. */
-export async function activeIngestionRunTree(runId: string): Promise<string[]> {
-  const result = await getSystemDb().execute<{ id: string }>(sql`
-    ${ingestionRunTree(runId)}
-    select run.id from openworkflow.workflow_runs run
-    join tree on tree.id = run.id
-    where run.namespace_id = ${openWorkflowNamespaceId()}
-      and run.status in ('pending', 'running', 'sleeping')
-    order by (run.id = ${runId}) desc, run.created_at
-  `)
+export async function activeIngestionRunTree(input: {
+  orgId: string
+  runId: string
+}): Promise<string[]> {
+  const { orgId, runId } = input
+  const result = await withOrgDbContext(orgId, (db) =>
+    db.execute<{ id: string }>(sql`
+      ${ingestionRunTree(runId)}
+      select run.id from openworkflow.workflow_runs run
+      join tree on tree.id = run.id
+      where run.namespace_id = ${openWorkflowNamespaceId()}
+        and run.status in ('pending', 'running', 'sleeping')
+      order by (run.id = ${runId}) desc, run.created_at
+    `),
+  )
   return result.rows.map((row) => row.id)
 }
 

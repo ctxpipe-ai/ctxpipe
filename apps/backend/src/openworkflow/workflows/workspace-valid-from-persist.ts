@@ -15,7 +15,7 @@ import { defineWorkflow } from "../defineObservedWorkflow.js"
 export const workspaceValidFromPersistRetired = defineWorkflow(
   {
     name: "workspace-write-valid-from-persist",
-    schema: z.looseObject({ orgId: z.string(), jobId: z.string() }),
+    schema: z.looseObject({ orgId: z.string().min(1), jobId: z.string() }),
   },
   async ({ input, step }) => {
     await step.run({ name: "retire-command" }, () =>

@@ -1,6 +1,6 @@
 # ADR-042: Postgres RLS with a non-owner app role
 
-**Status:** Accepted (revised 2026-10-17, 2026-11-10, 2026-11-18) | **Date:** 2026-08-22 | **Tags:** postgres, rls, neon, aws-cdk, railway, compose, aurora
+**Status:** Accepted (revised 2026-10-17, 2026-11-10, 2026-11-18, 2026-12-31) | **Date:** 2026-08-22 | **Tags:** postgres, rls, neon, aws-cdk, railway, compose, aurora
 
 ## Context
 
@@ -16,7 +16,7 @@ AWS self-hosters must keep the existing upgrade path: bump `@ctxpipe/aws-cdk` an
 - Keep **`SET LOCAL`** (`set_config(..., true)`). No `SET SESSION`. No held client across I/O. No `app.rls_bypass`.
 - **Webhook bootstrap** uses unRLS’d `connection_directory` (`connection_id`, `org_id`, `type`, external ids; no secrets). Look up the directory, then `withOrgDbContext` for tenant `connections`. No SECURITY DEFINER.
 - **Tenant SQL** goes through `withOrgDbContext` / `orgSql` / `getOrgDb()`. Keep `getSystemDb()` for Better Auth tables, `organizations` slug lookup, `members`, `invitations`, `connection_directory`, and `audit_events` ([ADR-084](ADR-084-audit-log-in-postgres.md)).
-- **No org GUC policies** on Better Auth tables, **`organizations`**, **`members`**, **`invitations`**, LangGraph `checkpoint_*`, or `openworkflow.*`. Disk data stays in the folder of each repository under `REPO_CACHE_DIR` (`<scope name>`, [ADR-079](ADR-079-a-sandbox-for-each-workspace-around-its-checkouts.md), decision 6).
+- **No org GUC policies** on Better Auth tables, **`organizations`**, **`members`**, **`invitations`**, or LangGraph `checkpoint_*`. For `openworkflow.*`, see the revision 2026-12-31. Disk data stays in the folder of each repository under `REPO_CACHE_DIR` (`<scope name>`, [ADR-079](ADR-079-a-sandbox-for-each-workspace-around-its-checkouts.md), decision 6).
 - **AWS:** Secrets Manager keeps a `ctxpipe_app` password (generated once). The migrate task provisions the role and migrates as owner. Then a separate runtime secret gets the app URL. The `DATABASE_URL` secret of earlier releases keeps the owner URL, because the task definitions of earlier releases read it. Operators run `pnpm update @ctxpipe/aws-cdk` then `cdk deploy`. Image-tag-only rolls without a construct bump do not create the role.
 - **Hosted Neon / Compose:** migrate creates `ctxpipe_app` in SQL. Terraform keeps only its password (`random_password`), not a Neon API role: the Neon API makes each role a member of `neon_superuser`, which has `BYPASSRLS`. Railway migrate uses the owner URL; app services use the app pooler URL. Compose migrate uses `ctxpipe`; app services use `ctxpipe_app`.
 
@@ -72,3 +72,12 @@ Under a policy, Postgres uses an index only for a condition that is leakproof. `
 - **`SECURITY DEFINER` function:** rejected. It needs all filters of the search as parameters, and the planner cannot see into it.
 - **Mark `ts_match_vq` leakproof:** not possible on Aurora (superuser only), and it would change the operator for every table.
 - **`BYPASSRLS` for `ctxpipe_app`:** rejected. It removes isolation everywhere.
+
+## Revision 2026-12-31: a policy on the job history ([CTX-2557](https://linear.app/ctxpipe/issue/CTX-2557))
+
+- **The policy.** `org_runs_only` applies to `openworkflow.workflow_runs` and `openworkflow.step_attempts`. In a transaction of an organization (`withOrgDbContext`), a statement reads, changes and adds only the runs whose input has its `orgId`, and only the step attempts of those runs. With no organization set, a transaction keeps every row: a worker takes the runs of all organizations, and OpenWorkflow uses its own connection.
+- **Where.** `src/db/provision-job-history-policies.ts`, a step of migrate. OpenWorkflow owns the tables, so they are not in the Drizzle schema. On the runs the policy is restrictive, because the policy of the console ([ADR-074](ADR-074-operator-jobs-and-the-console-database-role.md)) is permissive and lets each other role through.
+- **The first migrate checks.** The merge lease and the clean-up of code checkouts look up open runs in the transaction of an organization, so an open run with no `orgId` would not count there. When there is one that is not a job of the whole installation (`SYSTEM_WORKFLOWS`), migrate stops and makes no policy. `workflow-org-input.test.ts` fails for a workflow that requires no `orgId` and is not in that list.
+- **Signals and schedules have no policy.** A signal carries only a name with an id and no data, and nothing uses schedules. No query of the product reads these tables, and the audit test finds a new one.
+- **The rule for code.** A request or a tool reads the job history in `withOrgDbContext`. `src/db/get-org-db-audit.test.ts` lists each query that does not, with the reason; a new one fails the test until it runs in the transaction of an organization or gets an entry.
+- **Cost.** The workers poll these tables. On 100,000 runs and 800,000 step attempts, as `ctxpipe_app`, the claim of a run took 2.18 ms (2.14 ms without the policy), and each other query took less than 0.1 ms more. `src/db/job-history-isolation.integration.test.ts` holds the plans: each poll uses an index, and a worker does not look up the run of a step attempt.

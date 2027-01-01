@@ -33,9 +33,9 @@ it(
         const handle = await f.runner.runWorkflow(
           {
             name: "workspace-upgrade",
-            schema: z.object({ workspaceId: z.string() }),
+            schema: z.object({ orgId: z.string(), workspaceId: z.string() }),
           },
-          { workspaceId: f.workspaceId },
+          { orgId: f.org.id, workspaceId: f.workspaceId },
           { availableAt: new Date(Date.now() + 3_600_000) },
         )
         await f.runner.cancelWorkflowRun(handle.workflowRun.id)
