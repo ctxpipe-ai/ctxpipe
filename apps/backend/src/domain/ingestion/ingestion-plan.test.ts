@@ -73,6 +73,7 @@ describe("ingestion v2 plan", () => {
       "libraries",
       "ownership",
       "feature-gates",
+      "asyncapi",
       "decisions",
       "instruction-areas",
     ]
@@ -95,6 +96,7 @@ describe("ingestion v2 plan", () => {
       "libraries",
       "ownership",
       "feature-gates",
+      "asyncapi",
       "dependencies",
       "datasources-infra",
       "decisions",

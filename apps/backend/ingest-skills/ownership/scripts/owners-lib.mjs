@@ -64,7 +64,7 @@ function scalar(text) {
 
 /**
  * The YAML subset of OWNERS files: nested maps, and lists of scalars in
- * block or flow form. The sandbox has no YAML parser. Null when the text
+ * block or flow form. Null when the text
  * has another form, so the script never guesses an owner.
  */
 export function readOwnersYaml(text) {

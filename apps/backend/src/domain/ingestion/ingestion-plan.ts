@@ -157,6 +157,13 @@ const INGEST_SKILLS: readonly IngestSkillPlan[] = [
     run: "script",
     cursor: { finder: "feature-gates.mjs" },
   },
+  // Before `dependencies`, whose model then finds the channels by name.
+  {
+    name: "asyncapi",
+    scope: "repository",
+    run: "script",
+    cursor: { finder: "asyncapi.mjs" },
+  },
   {
     name: "dependencies",
     scope: "repository",

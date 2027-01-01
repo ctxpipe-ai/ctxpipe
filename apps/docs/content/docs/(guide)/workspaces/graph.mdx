@@ -19,6 +19,10 @@ Workspace re-indexes.
 - Nodes are colored by `kind` and sized by how connected they are.
 - Edges are links (`LINKS_TO`) and claims (`DEPENDS_ON`, `PART_OF`, `OWNS`,
   and so on).
+- A `Stream` is an event channel or a queue. A service that sends to it has
+  `PRODUCES_TO`, and a service that receives from it has `CONSUMES_FROM`. They
+  come from the code and from
+  [AsyncAPI files](/docs/workspaces/linked-repositories#api-description-files).
 - The activity timeline groups relationships by when they became valid. Drag
   across it to filter the graph to a time range.
 

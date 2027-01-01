@@ -549,7 +549,7 @@ const TEST_SEGMENTS = new Set([
   "generated",
 ])
 
-const inTestFolder = (dir) =>
+export const inTestFolder = (dir) =>
   dir.split("/").some((segment) => {
     const words = segment.toLowerCase().split(/[-_]/)
     return (
