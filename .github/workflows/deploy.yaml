@@ -328,7 +328,8 @@ jobs:
   # Copies each production image, and the upstream images that the hosted,
   # observability and preview stacks pin, to the ECR of their account
   # (CTX-1215 X2). crane copies the manifest list by digest, so the ECR
-  # digest equals the source digest. It writes the per-platform images first
+  # digest equals the source digest (for codesearch: the digest of its arm64
+  # manifest). It writes the per-platform images first
   # and the tagged list last, so the newest tagged image is always complete.
   # Each production push dispatches a hosted release in the factory repo
   # through EventBridge, which deploys AWS by image digest; this repo holds
@@ -424,6 +425,16 @@ jobs:
           while read -r image digest; do
             missing=fail
             [[ "$image" != cost-telemetry && "$image" != docs ]] || missing=skip
+            # An index run starts an isolated ECS task of this image. With
+            # the multi-platform list, each warm start takes about 48 s after
+            # the pull. With a single arm64 manifest, a probe took 15 s
+            # (ADR-081, CTX-2598). The list is the probable cause, not a proven
+            # one: the start times after the deploy are the test. All hosted
+            # machines are arm64.
+            # A list with no arm64 manifest fails the job.
+            if [ "$image" = codesearch ]; then
+              digest="$("$crane" digest --platform linux/arm64 "ghcr.io/ctxpipe-ai/$image@$digest")"
+            fi
             copy "$missing" "ghcr.io/ctxpipe-ai/$image@$digest" "$PRODUCTION_ECR/ctxpipe/$image:$GITHUB_SHA"
           done < <(jq -r 'to_entries[] | "\(.key) \(.value)"' <<< "$DIGESTS")
           # The hosted, observability and preview stacks run these upstream
