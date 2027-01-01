@@ -59,6 +59,16 @@ const backend = [
   "apps/backend/certs/rds-global-bundle.pem",
   "apps/backend/ingest-skills",
   "apps/backend/openworkflow.config.ts",
+  // License texts of third-party packages, copied to /licenses.
+  "licenses",
+]
+
+const codesearch = [
+  ...workspace,
+  "shared",
+  "apps/codesearch/package.json",
+  "apps/codesearch/tsconfig.json",
+  "apps/codesearch/src",
 ]
 
 export const images = [
@@ -105,11 +115,7 @@ export const images = [
     dockerfile: "apps/codesearch/Dockerfile",
     packages: ["@ctxpipe/codesearch"],
     inputs: [
-      ...workspace,
-      "shared",
-      "apps/codesearch/package.json",
-      "apps/codesearch/tsconfig.json",
-      "apps/codesearch/src",
+      ...codesearch,
       "apps/codesearch/scripts",
       "apps/codesearch/start.sh",
       "apps/codesearch/release-assets.txt",
@@ -120,6 +126,15 @@ export const images = [
       "packages/checkout-sandbox/rust-toolchain.toml",
       "packages/checkout-sandbox/src",
     ],
+  },
+  // The small image of an index run with no SCIP language (ADR-081). Hosted
+  // runs it (factory machines/hosted, CTX-2598).
+  {
+    image: "codesearch-zoekt-runner",
+    dockerfile: "apps/codesearch/Dockerfile",
+    target: "zoekt-runner",
+    packages: ["@ctxpipe/codesearch"],
+    inputs: codesearch,
   },
   // Workspace chat sandboxes.
   {
@@ -159,7 +174,12 @@ export const images = [
     dockerfile: "apps/docs/Dockerfile",
     packages: ["@ctxpipe/docs"],
     // The runbook renders the allowed questions of `ctxpipe aws`.
-    inputs: [...workspace, "apps/docs", "packages/cli/src/aws/questions.json"],
+    inputs: [
+      ...workspace,
+      "apps/docs",
+      "packages/cli/src/aws/questions.json",
+      "licenses",
+    ],
   },
 ]
 
@@ -673,7 +693,6 @@ async function lockfileChangedFor(root, baseSha, list) {
   }
 }
 
-
 /**
  * Write the plan of `list`: `build` and `reuse`, and each line of `extra`, to
  * $GITHUB_OUTPUT (else stdout), and a table of the plan to stdout (else
@@ -681,8 +700,7 @@ async function lockfileChangedFor(root, baseSha, list) {
  */
 // A reason can name a changed path, which can hold a newline or another
 // control or line separator character. A reason stays on its one table row.
-const oneLine = (text) =>
-  String(text).replace(/[\p{Cc}\u2028\u2029]/gu, " ")
+const oneLine = (text) => String(text).replace(/[\p{Cc}\u2028\u2029]/gu, " ")
 
 export function writePlan(result, list, extra = []) {
   const env = process.env

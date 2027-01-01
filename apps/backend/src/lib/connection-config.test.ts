@@ -93,11 +93,11 @@ describe("Notion token encryption", () => {
 
   it("rewrites legacy plaintext tokens as ciphertext", () => {
     const migrated = migrateLegacyNotionTokensForDb(
-      parseNotionConnectionConfig({
+      {
         accessToken: "legacy_access",
         refreshToken: "legacy_refresh",
         botId: "bot_1",
-      }),
+      },
       env,
     )
 

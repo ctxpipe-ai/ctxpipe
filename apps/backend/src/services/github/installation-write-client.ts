@@ -15,6 +15,7 @@ import {
   listOrgWorkspaces,
 } from "../../models/workspaces.js"
 import { workspaceRepositoryPath } from "../git/root-folder.js"
+import { githubErrorHeaders, isGithubRateLimitError } from "./rate-limit.js"
 
 type InstallationContext = NonNullable<
   Awaited<ReturnType<typeof getInstallationOctokitForOrg>>
@@ -87,35 +88,11 @@ export type CommitFile = {
 
 const GITHUB_API_MAX_ATTEMPTS = 3
 
-function githubErrorHeaders(
-  error: unknown,
-): Record<string, string | number | undefined> {
-  if (
-    !error ||
-    typeof error !== "object" ||
-    !("response" in error) ||
-    !error.response ||
-    typeof error.response !== "object" ||
-    !("headers" in error.response) ||
-    !error.response.headers ||
-    typeof error.response.headers !== "object"
-  ) {
-    return {}
-  }
-  return error.response.headers as Record<string, string | number | undefined>
-}
-
 function isTransientGithubError(error: unknown): boolean {
   const st = (error as { status?: number }).status
-  const headers = githubErrorHeaders(error)
   const message = error instanceof Error ? error.message.toLowerCase() : ""
   return (
-    st === 429 ||
-    (st === 403 &&
-      (headers["retry-after"] !== undefined ||
-        String(headers["x-ratelimit-remaining"]) === "0" ||
-        message.includes("secondary rate limit") ||
-        message.includes("abuse detection"))) ||
+    isGithubRateLimitError(error) ||
     (st === 422 && message.includes("not a fast forward")) ||
     (st !== undefined && st >= 500 && st < 600)
   )

@@ -19,8 +19,8 @@
 // path). It never holds a value: not a connection string, a host, a user, a
 // password, a key, or any other text from a file.
 
-import { readFileSync } from "node:fs"
-import { posix } from "node:path"
+import { readFileSync, writeFileSync } from "node:fs"
+import { join, posix } from "node:path"
 
 import {
   fileClaims,
@@ -34,6 +34,7 @@ import {
 import {
   baseBlob,
   blobContent,
+  earlierPatch,
   fail,
   readBaseBlobs,
   stagedFile,
@@ -164,7 +165,8 @@ export function findStores({ index, source, rootsFile }) {
 
 /**
  * The distinct ids of the result, sorted by id. Each one has `{ id, kind,
- * type, name, roots }`; `roots` maps a root path to the evidence of the id in
+ * type, name, entry, roots }`; `entry` is the finder entry with no evidence,
+ * for a root that has none. `roots` maps a root path to the evidence of the id in
  * that root, in the order of the map.
  */
 export function storeCandidates(result) {
@@ -182,6 +184,7 @@ export function storeCandidates(result) {
             kind,
             type: entry.type,
             name: entry.name,
+            entry: { ...entry, evidence: [], evidenceTotal: 0 },
             roots: new Map(),
           }
           byId.set(entry.id, candidate)
@@ -665,13 +668,26 @@ function textOf(step, path) {
   return blob ? blobContent(step, blob).toString("utf8") : null
 }
 
+const pageFile = (step) => join(step.stepDir, "page.json")
+
+/** Keep what the finder listed: an id to the position after its last pair. */
+export const writeStorePage = (step, page) =>
+  writeFileSync(pageFile(step), JSON.stringify([...page]))
+
+/** What the finder listed on this page; empty when it did not run. */
+export function readStorePage(step) {
+  try {
+    return new Map(JSON.parse(readFileSync(pageFile(step), "utf8")))
+  } catch {
+    return new Map()
+  }
+}
+
 /**
- * The cursor of the step (CTX-1487): `{ at, of, waiting }`. The inputs are
- * the pairs of an id of `candidates` and a root of `rootPaths`. A pair that
- * no root uses is never done, so `at` stays below `of`, and the pages end
- * when the model stops saying `more`. A store file serves a pair
- * when the tree (the staged tree, else the step base) has it with the kind
- * of the id, and:
+ * The cursor of the step (CTX-1487, CTX-1312): `{ at, of, waiting,
+ * unwritten }`. The inputs are the pairs of an id of `candidates` and a root
+ * of `rootPaths`. A store file serves a pair when the tree (the staged tree,
+ * else the step base) has it with the kind of the id, and:
  * - when the root has one Service or App file, that file has a claim to the
  *   store file;
  * - else, the store file has the line of the root (`rootLine`).
@@ -687,9 +703,21 @@ function textOf(step, path) {
  *   are in the tree, also on a next page with an empty plan.
  * - A pair that expects no file is done when a store file of its id serves
  *   it (a claim that a person or an earlier run wrote).
- * The test reads the tree, and a page only adds to it, so a pair that is
- * done stays done. On a re-ingestion, a store that a root claims already is
- * done on the first page. `waiting` lists the pairs that are not done.
+ *
+ * `at` is a position in the pairs: each id in the order of `candidates`, and
+ * for each id, each root in the order of `rootPaths`. It starts where an
+ * earlier script run of the page left it, else where the page before ended.
+ * It stops at the first pair that gives work, and it never goes back. A pair
+ * that is not done gives work when it expects a file, or when its root has
+ * evidence of the id. `decided` maps an id to a position: the model decided
+ * on each pair of the id before it, also on a root that does not use the
+ * store. Such a pair gives no work, so a store that the model leaves out does
+ * not hold the cursor. Only when a size limit ended the page (`limited`), a
+ * decided pair that expects a file still gives work.
+ *
+ * `waiting` lists the pairs from `at` that give work. `unwritten` counts the
+ * pairs of the page before `at` that expect a file that is not in the tree:
+ * the shared writer refused the file, for example for its size.
  */
 export function storeCursor({
   step,
@@ -699,6 +727,8 @@ export function storeCursor({
   candidates,
   rootPaths,
   planned = [],
+  decided = new Map(),
+  limited = false,
 }) {
   // Each store file once: its kind, the types of its lines of an id, and
   // its lines.
@@ -737,6 +767,17 @@ export function storeCursor({
     const key = `${p.id} ${p.root}`
     plannedOf.set(key, [...(plannedOf.get(key) ?? []), p.path])
   }
+  const marks = new Map()
+  const markedOf = (candidate) => {
+    if (!marks.has(candidate.id))
+      marks.set(
+        candidate.id,
+        [...stores.values()].filter(
+          (f) => f.kind === candidate.kind && f.types.has(candidate.type),
+        ),
+      )
+    return marks.get(candidate.id)
+  }
   const claimsOf = new Map()
   const serves = (file, candidate, codeRoot) => {
     if (!file || file.kind !== candidate.kind) return false
@@ -751,27 +792,42 @@ export function storeCursor({
       claims?.has(`${relativeTo(unit, file.path)} ${p}`),
     )
   }
+  const earlier = earlierPatch(step).cursor?.at
+  const from = Number.isSafeInteger(earlier)
+    ? Math.max(earlier, step.cursorAt)
+    : step.cursorAt
+  const of = candidates.length * rootPaths.length
   const waiting = []
-  let at = 0
-  for (const candidate of candidates) {
-    const marked = [...stores.values()].filter(
-      (f) => f.kind === candidate.kind && f.types.has(candidate.type),
+  let unwritten = 0
+  for (let position = step.cursorAt; position < of; position++) {
+    const candidate = candidates[Math.floor(position / rootPaths.length)]
+    const root = rootPaths[position % rootPaths.length]
+    const line = rootLine(repository, root)
+    const marked = markedOf(candidate)
+    const expected = new Set([
+      ...marked.filter((f) => f.lines.has(line)).map((f) => f.path),
+      ...(plannedOf.get(`${candidate.id} ${root}`) ?? []),
+    ])
+    const done =
+      expected.size > 0
+        ? [...expected].every((path) =>
+            serves(stores.get(path), candidate, root),
+          )
+        : marked.some((f) => serves(f, candidate, root))
+    if (done) continue
+    const passed =
+      position < from || position < (decided.get(candidate.id) ?? 0)
+    if (expected.size > 0 && passed && !limited) unwritten++
+    else if (
+      position >= from &&
+      (expected.size > 0 || (candidate.roots.has(root) && !passed))
     )
-    for (const codeRoot of rootPaths) {
-      const line = rootLine(repository, codeRoot)
-      const expected = new Set([
-        ...marked.filter((f) => f.lines.has(line)).map((f) => f.path),
-        ...(plannedOf.get(`${candidate.id} ${codeRoot}`) ?? []),
-      ])
-      const done =
-        expected.size > 0
-          ? [...expected].every((path) =>
-              serves(stores.get(path), candidate, codeRoot),
-            )
-          : marked.some((f) => serves(f, candidate, codeRoot))
-      if (done) at++
-      else waiting.push({ id: candidate.id, root: codeRoot })
-    }
+      waiting.push({ candidate, root, position })
   }
-  return { at, of: candidates.length * rootPaths.length, waiting }
+  return {
+    at: waiting[0]?.position ?? Math.max(from, of),
+    of,
+    waiting,
+    unwritten,
+  }
 }

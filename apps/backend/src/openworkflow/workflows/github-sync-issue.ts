@@ -94,7 +94,7 @@ export const githubSyncIssue = defineWorkflow(
       target,
       files,
       deletePaths,
-      prefix: `${GITHUB_ISSUES_PREFIX}${target.repository}/`,
+      prefixes: [`${GITHUB_ISSUES_PREFIX}${target.repository}/`],
       reason: "Mirroring GitHub issues",
       stepNames: {
         readStamps: "read-github-issue-mirror-stamps",

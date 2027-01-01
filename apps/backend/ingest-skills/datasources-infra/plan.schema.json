@@ -4,8 +4,13 @@
   "description": "The plan of the model: one item for each store or infrastructure kind that gets a file. write-stores.mjs refuses an item whose id find-stores did not list.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["items"],
+  "required": ["items", "done"],
   "properties": {
+    "done": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "The ids of the page whose listed roots you decided, also an id that gets no item because no listed root uses the store. The cursor moves past them."
+    },
     "items": {
       "type": "array",
       "items": {

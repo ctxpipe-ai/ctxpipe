@@ -18,7 +18,7 @@ const authPath = `${base}/.auth/api/v1/auth`
 const suffix = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`
 const emailDomain = `social-${suffix}.example.com`
 
-const providers = ["atlassian", "github", "microsoft"] as const
+const providers = ["atlassian", "github", "google", "microsoft"] as const
 type Provider = (typeof providers)[number]
 
 /** The identity that the msw providers answer with. */
@@ -30,22 +30,18 @@ let identity: {
   microsoftEmailVerified?: boolean
 } = { id: 0, email: "" }
 
-function microsoftIdToken() {
+/** An ID token of a provider. The code flow does not verify its signature. */
+function idToken(claims: object) {
   const part = (value: object) =>
     Buffer.from(JSON.stringify(value)).toString("base64url")
   const now = Math.floor(Date.now() / 1000)
   return `${part({ alg: "RS256", typ: "JWT" })}.${part({
-    iss: "https://login.microsoftonline.com/test-tenant/v2.0",
-    aud: "microsoft-client",
-    tid: "test-tenant",
     sub: String(identity.id),
-    oid: String(identity.id),
     email: identity.email,
-    email_verified: identity.microsoftEmailVerified,
-    verified_primary_email: identity.verified ? [identity.email] : [],
     name: "Social Test",
     iat: now,
     exp: now + 3600,
+    ...claims,
   })}.c2ln`
 }
 
@@ -89,12 +85,31 @@ useMswServer(
       { email: identity.email, primary: true, verified: identity.verified },
     ]),
   ),
+  http.post("https://oauth2.googleapis.com/token", () =>
+    HttpResponse.json({
+      access_token: "ya29.test",
+      token_type: "Bearer",
+      expires_in: 3600,
+      id_token: idToken({
+        iss: "https://accounts.google.com",
+        aud: "google-client",
+        email_verified: identity.verified,
+      }),
+    }),
+  ),
   http.post("https://login.microsoftonline.com/common/oauth2/v2.0/token", () =>
     HttpResponse.json({
       access_token: "ms.test",
       token_type: "Bearer",
       expires_in: 3600,
-      id_token: microsoftIdToken(),
+      id_token: idToken({
+        iss: "https://login.microsoftonline.com/test-tenant/v2.0",
+        aud: "microsoft-client",
+        tid: "test-tenant",
+        oid: String(identity.id),
+        email_verified: identity.microsoftEmailVerified,
+        verified_primary_email: identity.verified ? [identity.email] : [],
+      }),
     }),
   ),
   http.get(
@@ -152,7 +167,10 @@ async function seedUserAndIdentity() {
 
 function linkedAccounts(userId: string, provider: Provider) {
   return getSystemDb()
-    .select({ accountId: accounts.accountId })
+    .select({
+      accountId: accounts.accountId,
+      accessToken: accounts.accessToken,
+    })
     .from(accounts)
     .where(and(eq(accounts.userId, userId), eq(accounts.providerId, provider)))
 }
@@ -218,7 +236,7 @@ describe("a social sign-in with the email of an existing user (Postgres)", () =>
   })
 
   it.each(providers)(
-    "%s: a verified email links and signs in as the user",
+    "%s: a verified email links, signs in as the user, and stores an encrypted token",
     async (provider) => {
       const userId = await seedUserAndIdentity()
       identity.verified = true
@@ -227,7 +245,12 @@ describe("a social sign-in with the email of an existing user (Postgres)", () =>
 
       expect(res.headers.get("location")).toBe(`${base}/done`)
       expect(await sessionUserId(res)).toBe(userId)
-      expect(await linkedAccounts(userId, provider)).toHaveLength(1)
+      expect(await linkedAccounts(userId, provider)).toEqual([
+        {
+          accountId: String(identity.id),
+          accessToken: expect.stringMatching(/^[0-9a-f]+$/),
+        },
+      ])
     },
   )
 
@@ -267,7 +290,7 @@ describe("a social sign-in with the email of an existing user (Postgres)", () =>
       )
 
       expect(res.headers.get("location")).toBe(`${base}/done`)
-      expect(await linkedAccounts(userId, provider)).toEqual([
+      expect(await linkedAccounts(userId, provider)).toMatchObject([
         { accountId: String(identity.id) },
       ])
     },

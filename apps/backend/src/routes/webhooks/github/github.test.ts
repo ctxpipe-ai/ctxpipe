@@ -896,7 +896,7 @@ describe("POST /api/v1/webhook/github/:connectionId", () => {
     expect(enqueueIngestionMock).toHaveBeenCalledOnce()
   })
 
-  it("returns 503 when per-connection webhook secret is not configured", async () => {
+  it("answers a connection id with no webhook secret as a wrong signature", async () => {
     getWebhookSecretMock.mockResolvedValue(undefined)
     const app = createTestApp()
     const res = await app.request("/api/v1/webhook/github/con_abc", {
@@ -907,6 +907,7 @@ describe("POST /api/v1/webhook/github/:connectionId", () => {
       },
       body: "{}",
     })
-    expect(res.status).toBe(503)
+    expect(res.status).toBe(401)
+    expect(await res.json()).toEqual({ error: "Unauthorized" })
   })
 })

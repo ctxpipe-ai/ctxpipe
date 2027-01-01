@@ -3,6 +3,7 @@ import type { Metadata } from "next"
 import { Geist, Geist_Mono } from "next/font/google"
 import type { ReactNode } from "react"
 
+import { tagScript } from "@/lib/consent"
 import { docsOrigin } from "@/lib/source"
 
 import { DocsSearch } from "./docs/components/docs-search"
@@ -56,6 +57,10 @@ export default function Layout({ children }: { children: ReactNode }) {
           type="application/ld+json"
           // oxlint-disable-next-line react/no-danger -- static JSON-LD built in this file
           dangerouslySetInnerHTML={{ __html: JSON.stringify(websiteJsonLd) }}
+        />
+        <script
+          // oxlint-disable-next-line react/no-danger -- static script built in lib/consent.ts
+          dangerouslySetInnerHTML={{ __html: tagScript(docsOrigin) }}
         />
         <RootProvider
           i18n={{ locale: "en", translations: { search: "Search docs" } }}

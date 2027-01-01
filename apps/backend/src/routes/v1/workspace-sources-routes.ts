@@ -18,6 +18,7 @@ import {
   getWorkspaceBySlug,
   type WorkspaceRecord,
 } from "../../models/workspaces.js"
+import { refuseGithubAccess } from "./refuse-github-access.js"
 import {
   batchCreateWorkspaceSourcesRoute,
   createWorkspaceSourceRoute,
@@ -41,7 +42,7 @@ async function applyChange<T>(
   } catch (error) {
     if (error instanceof SourceChangeError)
       return { status: error.status, error: error.message }
-    throw error
+    return refuseGithubAccess(error)
   }
 }
 

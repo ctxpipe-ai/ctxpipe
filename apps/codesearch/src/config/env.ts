@@ -82,6 +82,11 @@ const envSchema = z.object({
   INDEX_SANDBOX_SECURITY_GROUP: z.string().optional(),
   INDEX_SANDBOX_BUCKET: z.string().optional(),
   INDEX_SANDBOX_TASK_FAMILY: z.string().optional(),
+  /**
+   * Optional on the sandbox path: the task definition family of the small
+   * image, for a checkout with no SCIP language (ADR-081 decision 2).
+   */
+  INDEX_SANDBOX_ZOEKT_TASK_FAMILY: z.string().optional(),
 })
 
 const envWithKeysSchema = envSchema

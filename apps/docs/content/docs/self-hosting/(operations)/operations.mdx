@@ -63,12 +63,25 @@ RDS it gets `rds_iam` for IAM database authentication). It owns the schema
 `console`, reads the views of the schema `console_read` (no secret column), and
 can only queue the operator jobs: row-level security on
 `openworkflow.workflow_runs` lets it read and insert only `admin.*` runs.
-Every other role keeps all rows. The migrate role does not stay a member of
+The migrate role does not stay a member of
 `ctxpipe_console`: on RDS, a member of `rds_iam` cannot sign in with a
 password. A role with no password
 cannot sign in with a password, so you can ignore it when you run no console.
 When the migrate role may not create roles, migrate skips this step with a
 warning.
+
+Migrate also adds row-level security for each organization to the job history
+(`openworkflow.workflow_runs` and `openworkflow.step_attempts`). The first time,
+it stops when an open job names no organization, and it prints the id of that
+job. The version that runs continues to work. Wait until the job ends, or cancel
+it as the owner of the tables, and then run migrate again:
+
+```sql
+UPDATE openworkflow.workflow_runs
+SET status = 'canceled', worker_id = NULL, available_at = NULL,
+    finished_at = now(), updated_at = now()
+WHERE id = '<job id>' AND status IN ('pending', 'running', 'sleeping');
+```
 
 The view `console_read.user_places` shows the last place of each user, for the
 map of an operator console. At each new session, the backend replaces one row
@@ -314,6 +327,20 @@ clones the repository again while a new base builds.
   available in the Availability Zone of the first private subnet.
 - Check the backend and worker logs for refused ECS calls. A service control
   policy of your organization can refuse `ecs:RunTask`.
+
+### An answer has only a general error text
+
+- "Internal server error" and "The chat turn failed. Send the message again."
+  tell the user that something failed. The cause is in the
+  [backend log](#logs), at the time of the request.
+- For a chat turn, look for the step `workspace-chat-run-error`. An error of the
+  start of the sandbox has its message and its causes. An error of the database
+  has the query, the Postgres code and the names of the schema, and no values.
+- An error that the chat engine reports during the turn, for example an error
+  of the model provider, has its message. When the engine gives them, the line
+  also has the code, the error type and the request id (`providerRequestId`).
+  The line has no cause and no stack. Give the request id to the model provider
+  when you ask about the error.
 
 ### App loads but sign-in fails
 

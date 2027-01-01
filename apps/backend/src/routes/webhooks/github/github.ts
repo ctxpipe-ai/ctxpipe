@@ -18,6 +18,7 @@ import {
   registerInstallationOnConnection,
 } from "../../../models/github-installation.js"
 import { findRepositoryByGithubInstallation } from "../../../models/repositories.js"
+import { getLogger } from "../../../observability/logger.js"
 import { startLostAccessRebuilds } from "../../../openworkflow/enqueue-codesearch-rebuild.js"
 import { enqueueRepositoryIngestionWorkflow } from "../../../openworkflow/enqueue-repository-ingestion.js"
 import { enqueueRequestedTipCheck } from "../../../openworkflow/enqueue-workspace-tip-check.js"
@@ -554,11 +555,13 @@ export function registerGithubWebhookRoute(app: OpenAPIHono<AppEnv>) {
     const log = c.get("log")
     const connectionId = c.req.param("connectionId")
     const secret = await getWebhookSecretForGithubConnection(connectionId, env)
+    // The caller chooses the id in the path. Thus an id with no secret gets the
+    // same answer as a wrong signature, and the log keeps the reason.
     if (!secret) {
-      return c.json(
-        { error: "Webhook not configured for this connection" },
-        503,
-      )
+      getLogger().warn("github_webhook_secret_missing", {
+        githubWebhook: { connectionId },
+      })
+      return c.json({ error: "Unauthorized" }, 401)
     }
 
     const webhooks = new Webhooks({ secret })

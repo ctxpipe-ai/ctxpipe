@@ -9,13 +9,14 @@ import {
   sanitizeAttribution,
 } from "../observability/attribution.js"
 import { getLogger, log } from "../observability/logger.js"
+import { recordAuditEvent } from "./audit-events.js"
 import { PERSONAL_API_KEY_ORGANIZATIONS_HEADER } from "./personal-api-key-organizations.js"
 
-const STEPS: Record<string, string> = {
+const STEPS = {
   "/api-key/create": "api_key.create",
   "/api-key/update": "api_key.update",
   "/api-key/delete": "api_key.delete",
-}
+} as const
 
 /**
  * One wide event for one API key action: the step, the outcome, the key id,
@@ -68,14 +69,15 @@ export function recordApiKeyEvent(event: {
 }
 
 /**
- * The org of a key that is about to be deleted. The delete answer and the
- * deleted row hold no org, so the before hook reads it from the row. The key
+ * The org of an organization key before its delete or update. The delete
+ * answer holds no org, and a refused request can name another org, so the
+ * before hook reads it from the row. The key
  * of this map is the Better Auth call context. Each call has its own, and the
  * before and the after hook of that call both see it. Two calls for the same
  * key therefore never share an entry, and the entry goes away with the call,
  * also when the endpoint throws an error that is not an APIError.
  */
-const deletedKeyOrgs = new WeakMap<object, string>()
+const storedKeyOrgs = new WeakMap<object, string>()
 
 function organizationCount(header: string | null | undefined) {
   if (header == null) return undefined
@@ -91,7 +93,7 @@ function organizationCount(header: string | null | undefined) {
  * Better Auth hooks for the API key create, update and delete endpoints
  * (CTX-881). The after hook runs after the hook that writes the org set, so a
  * create that this hook refused shows as a failure. The before hook of a
- * delete reads the org of the key from its row, because the delete removes it.
+ * delete or an update reads the org of the key from its row.
  */
 export function apiKeyLifecycleEvents(): BetterAuthPlugin {
   return {
@@ -99,7 +101,9 @@ export function apiKeyLifecycleEvents(): BetterAuthPlugin {
     hooks: {
       before: [
         {
-          matcher: (context) => context.path === "/api-key/delete",
+          matcher: (context) =>
+            context.path === "/api-key/delete" ||
+            context.path === "/api-key/update",
           handler: createAuthMiddleware(async (ctx) => {
             try {
               const keyId = (ctx.body as Record<string, unknown> | undefined)
@@ -114,20 +118,19 @@ export function apiKeyLifecycleEvents(): BetterAuthPlugin {
                 .where(eq(apikeys.id, keyId))
                 .limit(1)
               if (row && row.configId !== "default") {
-                deletedKeyOrgs.set(ctx.context, row.referenceId)
+                storedKeyOrgs.set(ctx.context, row.referenceId)
               }
             } catch {
-              // The event goes without an org; the delete goes on.
+              // The event goes without an org; the request goes on.
             }
           }),
         },
       ],
       after: [
         {
-          matcher: (context) => Boolean(context.path && STEPS[context.path]),
+          matcher: (context) => Boolean(context.path && context.path in STEPS),
           handler: createAuthMiddleware(async (ctx) => {
-            const step = STEPS[ctx.path]
-            if (!step) return
+            const step = STEPS[ctx.path as keyof typeof STEPS]
             // An observer error must not turn a created key into a 500.
             try {
               const body = (ctx.body ?? {}) as Record<string, unknown>
@@ -162,7 +165,7 @@ export function apiKeyLifecycleEvents(): BetterAuthPlugin {
               // target org only.
               const rowOrg =
                 step === "api_key.delete"
-                  ? deletedKeyOrgs.get(ctx.context)
+                  ? storedKeyOrgs.get(ctx.context)
                   : undefined
               const requestedOrg =
                 typeof body.organizationId === "string"
@@ -176,10 +179,19 @@ export function apiKeyLifecycleEvents(): BetterAuthPlugin {
                     : [result.referenceId, requestedOrg].find(
                         (value): value is string => typeof value === "string",
                       )
+              // For the audit log: Better Auth reads the org of a create from
+              // the request, and of the other calls from the key.
+              const createdOrg =
+                body.configId === "organization" ? requestedOrg : undefined
+              const refusedOrg =
+                step === "api_key.create"
+                  ? createdOrg
+                  : storedKeyOrgs.get(ctx.context)
+              const actorId = ctx.context.session?.user.id
               recordApiKeyEvent({
                 step,
                 outcome: failed ? "failure" : "success",
-                actorId: ctx.context.session?.user.id,
+                actorId,
                 orgId,
                 apiKey: {
                   id: keyId,
@@ -203,6 +215,15 @@ export function apiKeyLifecycleEvents(): BetterAuthPlugin {
                       : undefined,
                 },
               })
+              if (actorId)
+                await recordAuditEvent({
+                  action: step,
+                  failed,
+                  actorId,
+                  organizationId: failed ? refusedOrg : orgId,
+                  // A refused request can name any text as the key.
+                  targetId: failed ? undefined : keyId,
+                })
             } catch (error) {
               log.warn({
                 step: "api_key.event_failed",

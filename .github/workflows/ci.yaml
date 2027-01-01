@@ -1555,7 +1555,7 @@ jobs:
           # The one migrate entry point on a database that drizzle-kit migrated.
           pnpm exec tsx src/db/migrate.ts
           DATABASE_URL=postgresql://ctxpipe_app:ctxpipe@localhost:5432/ctxpipe_migrate_fresh \
-            pnpm exec vitest run src/db/rls-isolation.test.ts
+            pnpm exec vitest run src/db/rls-isolation.test.ts src/db/job-history-isolation.integration.test.ts src/db/org-policy-catalog.integration.test.ts
 
   upgrade-from-previous-release:
     # The minor upgrade promise (CTX-748): a database of the previous release,

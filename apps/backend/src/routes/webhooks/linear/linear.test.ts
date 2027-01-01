@@ -267,7 +267,7 @@ describe("POST /api/v1/webhook/linear", () => {
     expect(mocks.runWorkflow).not.toHaveBeenCalled()
   })
 
-  it("returns 503 when no webhook secret exists on env or rows", async () => {
+  it("answers an event with no webhook secret on env or rows as a wrong signature", async () => {
     const emptyEnv = parseEnv({
       NODE_ENV: "test",
       DATABASE_URL: "postgres://localhost:5432/ctxpipe",
@@ -294,7 +294,8 @@ describe("POST /api/v1/webhook/linear", () => {
         body: request.body,
       },
     )
-    expect(response.status).toBe(503)
+    expect(response.status).toBe(401)
+    expect(await response.json()).toEqual({ error: "Invalid Linear webhook" })
     expect(mocks.runWorkflow).not.toHaveBeenCalled()
   })
 

@@ -11,11 +11,12 @@
 //
 // Plan (plan.schema.json): { "items": [{ "id": "Database:postgres", "name",
 //   "role", "summary"?, "existing"?, "roots": [{ "root", "predicate",
-//   "evidence"? }] }] }
+//   "evidence"? }] }], "done": ["Database:postgres"] }
 //
-// The cursor (CTX-1487) is `storeCursor` of stores-lib.mjs: the pairs of an
-// id and a root that the finder lists, and which of them the tree has done.
-// A pair that the model does not plan is never done.
+// The cursor (CTX-1487) is `storeCursor` of stores-lib.mjs. `done` names the
+// ids whose listed roots the model decided, also an id with no item: the
+// cursor moves past them (CTX-1312). An id whose item or root the script
+// refused in this run is not decided.
 
 import { readFileSync } from "node:fs"
 
@@ -36,6 +37,7 @@ import { STORES } from "./catalog.mjs"
 import {
   markLine,
   findStores,
+  readStorePage,
   rootLine,
   rootPathsOf,
   STORE_PREDICATES,
@@ -231,6 +233,8 @@ const entryByPath = new Map(index.map((entry) => [entry.path, entry]))
 const resolved = []
 /** The store file of each pair of an id and a root that the plan names. */
 const planned = []
+/** The ids with an item or a root that the script refused in this run. */
+const refused = new Set()
 for (const input of plan.items) {
   const id = typeof input?.id === "string" ? input.id : null
   const candidate = id ? candidateById.get(id) : undefined
@@ -270,6 +274,7 @@ for (const input of plan.items) {
       ? ROLES[kind][input.role]
       : null
   if (!roleText) {
+    refused.add(id)
     skip(
       null,
       `${id}: the role is not one of ${Object.keys(ROLES[kind]).join(", ")}`,
@@ -307,10 +312,12 @@ for (const input of plan.items) {
   for (const use of Array.isArray(input.roots) ? input.roots : []) {
     const codeRoot = rootByPath.get(use?.root)
     if (!codeRoot) {
+      refused.add(id)
       skip(null, `${id}: a root of the plan is not a root of the map`)
       continue
     }
     if (!STORE_PREDICATES[kind].includes(use.predicate)) {
+      refused.add(id)
       skip(
         null,
         `${id}: the predicate for ${codeRoot.path} is not one of ${STORE_PREDICATES[kind].join(", ")}`,
@@ -328,6 +335,7 @@ for (const input of plan.items) {
         evidence = { path: use.evidence, kind: "model" }
     }
     if (!evidence) {
+      refused.add(id)
       skip(
         null,
         `${id}: the use in ${codeRoot.path} has no evidence: give a tracked source file`,
@@ -344,12 +352,18 @@ for (const input of plan.items) {
       )
       continue
     }
-    claims.push({ from: unit, predicate: use.predicate, evidence })
+    claims.push({
+      from: unit,
+      root: codeRoot.path,
+      predicate: use.predicate,
+      evidence,
+    })
   }
   // The evidence of the PART_OF claim of a part of the store file: the
   // finder lists an id only with evidence, and only with safe paths.
   const evidence = found[0]
   resolved.push({
+    id,
     kind,
     name,
     path,
@@ -363,6 +377,14 @@ for (const input of plan.items) {
 }
 
 // --- plans for the shared writer ------------------------------------------------
+
+// The order of the cursor: the ids, and the roots of each id. A page that
+// ends at a size limit then wrote the first pairs, so the cursor moves.
+const rootPaths = rootPathsOf(found)
+const rootOrder = new Map(rootPaths.map((path, i) => [path, i]))
+resolved.sort((a, b) => (a.id === b.id ? 0 : a.id < b.id ? -1 : 1))
+for (const item of resolved)
+  item.claims.sort((a, b) => rootOrder.get(a.root) - rootOrder.get(b.root))
 
 const plans = []
 for (const item of resolved) {
@@ -395,15 +417,36 @@ for (const item of resolved) {
     })
 }
 
+const page = readStorePage(step)
+const decided = new Map()
+for (const id of Array.isArray(plan.done) ? plan.done : []) {
+  const reason = !page.has(id)
+    ? "An id of done is not an id of the page that find-stores listed"
+    : refused.has(id)
+      ? `${id} is not done: the script refused a part of its plan`
+      : null
+  if (reason) skip(null, reason)
+  else decided.set(id, page.get(id))
+}
+
 writeStep(step, plans, skipped, {
-  cursorAt: () =>
-    storeCursor({
+  inputOrder: true,
+  cursorAt(limited) {
+    const { at, of, unwritten } = storeCursor({
       step,
       repository,
       index,
       roots,
       candidates,
-      rootPaths: rootPathsOf(found),
+      rootPaths,
       planned,
-    }).at,
+      decided,
+      limited,
+    })
+    return {
+      at,
+      of,
+      ...(unwritten ? { stats: { "pairs.unwritten": unwritten } } : {}),
+    }
+  },
 })

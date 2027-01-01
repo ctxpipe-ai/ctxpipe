@@ -534,3 +534,83 @@ it(
     )
   },
 )
+
+it(
+  "keeps a file removed that another writer removes while the sync reads the provider",
+  { timeout: 90_000 },
+  async () => {
+    const removed = "linear/teams/ENG/issues/removed--1.md"
+    const kept = "linear/teams/ENG/issues/kept--2.md"
+    await withNativeHydrationFixture(
+      {
+        github: true,
+        githubWriteView: "writable",
+        writeStatus: "writable",
+        files: [
+          { path: removed, body: "# Removed\n" },
+          { path: kept, body: "# Kept\n" },
+        ],
+      },
+      async (f) => {
+        await f.publish()
+        await replaceWorkspaceSourceRows({
+          orgId: f.org.id,
+          workspaceId: f.workspaceId,
+          revision: f.git("rev-parse", "HEAD"),
+          rows: [
+            {
+              sourceKey: "sources/linear/eng.md",
+              provider: "linear",
+              connectionId: "con_linear",
+              scope: { teams: ["ENG"] },
+              status: "ok",
+              statusDetail: null,
+            },
+          ],
+        })
+        const env = parseEnv(process.env)
+        await syncConnectionSources({
+          orgId: f.org.id,
+          connectionId: "con_linear",
+          env,
+          adapter: {
+            provider: "linear",
+            managedPaths: () => ["linear/teams/ENG/"],
+            fetch: async () => {
+              f.git("reset", "--hard", "-q", "HEAD")
+              f.git("rm", "-q", removed)
+              f.git(
+                "-c",
+                "user.name=Other",
+                "-c",
+                "user.email=other@example.test",
+                "commit",
+                "-m",
+                "Remove an issue",
+              )
+              f.git("push", f.remote, "HEAD:refs/heads/main")
+              return [
+                { path: removed, content: "# Removed, read before\n" },
+                { path: kept, content: "# Kept, new text\n" },
+              ]
+            },
+          },
+          write: async (write) => {
+            await writeWorkspaceSlice(write, env)
+          },
+          readExisting: (workspaceId, owners) =>
+            readWorkspaceBlobs({ orgId: f.org.id, workspaceId, env, owners }),
+        })
+        const [job] = await connectorMirrorJobs(f)
+        if (!job) throw new Error("Expected a queued connector mirror")
+        await runConnectorMirror(f, job.id)
+        expect(f.git("--git-dir", f.remote, "show", `main:${kept}`)).toContain(
+          "# Kept, new text",
+        )
+        expect(
+          f.git("--git-dir", f.remote, "ls-tree", "main", "--", removed),
+        ).toBe("")
+      },
+    )
+  },
+)

@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm"
 
-import { getSystemDb } from "../../db/client.js"
+import { getSystemDb, withOrgDbContext } from "../../db/client.js"
 import { openWorkflowNamespaceId } from "../../openworkflow/namespace.js"
 import { cancelRun } from "../../openworkflow/run-ended.js"
 import { INGESTION_V2_WORKFLOW_NAME } from "../ingestion/ingestion-run.js"
@@ -11,8 +11,11 @@ import {
 } from "./reingest.js"
 
 /** Cancel an ingestion v2 run and its child runs, so that they spend no more. */
-export async function cancelIngestionRun(runId: string): Promise<void> {
-  for (const id of await activeIngestionRunTree(runId)) await cancelRun(id)
+export async function cancelIngestionRun(input: {
+  orgId: string
+  runId: string
+}): Promise<void> {
+  for (const id of await activeIngestionRunTree(input)) await cancelRun(id)
 }
 
 /**
@@ -26,22 +29,27 @@ export async function cancelRepositoryRuns(input: {
   upgradeRunId: string
 }): Promise<void> {
   const namespaceId = openWorkflowNamespaceId()
-  const children = await getSystemDb().execute<{ id: string }>(sql`
-    select id from openworkflow.workflow_runs
-    where namespace_id = ${namespaceId}
-      and workflow_name = ${REINGEST_REPOSITORY_WORKFLOW_NAME}
-      and status in ('pending', 'running', 'sleeping')
-      and input->>'upgradeRunId' = ${input.upgradeRunId}
-  `)
+  const children = await withOrgDbContext(input.orgId, (db) =>
+    db.execute<{ id: string }>(sql`
+      select id from openworkflow.workflow_runs
+      where namespace_id = ${namespaceId}
+        and workflow_name = ${REINGEST_REPOSITORY_WORKFLOW_NAME}
+        and status in ('pending', 'running', 'sleeping')
+        and input->>'upgradeRunId' = ${input.upgradeRunId}
+    `),
+  )
   // Cancel the children first, so that they start no new ingestion run.
   for (const child of children.rows) await cancelRun(child.id)
-  const ingestion = await getSystemDb().execute<{ id: string }>(sql`
-    select id from openworkflow.workflow_runs
-    where namespace_id = ${namespaceId}
-      and workflow_name = ${INGESTION_V2_WORKFLOW_NAME}
-      and starts_with(idempotency_key, ${reingestRunKeyPrefix(input)})
-  `)
-  for (const run of ingestion.rows) await cancelIngestionRun(run.id)
+  const ingestion = await withOrgDbContext(input.orgId, (db) =>
+    db.execute<{ id: string }>(sql`
+      select id from openworkflow.workflow_runs
+      where namespace_id = ${namespaceId}
+        and workflow_name = ${INGESTION_V2_WORKFLOW_NAME}
+        and starts_with(idempotency_key, ${reingestRunKeyPrefix(input)})
+    `),
+  )
+  for (const run of ingestion.rows)
+    await cancelIngestionRun({ orgId: input.orgId, runId: run.id })
 }
 
 /**

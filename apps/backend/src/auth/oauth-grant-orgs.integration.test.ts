@@ -1,11 +1,13 @@
 import { createHash } from "node:crypto"
 
+import { trace } from "@opentelemetry/api"
 import { and, eq, inArray } from "drizzle-orm"
 import { evlog } from "evlog/hono"
 import { Hono } from "hono"
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
 
 import { cleanupSeededOrg, type SeededOrg, seedOrg } from "../../test/db.js"
+import { recordSpans } from "../../test/spans.js"
 import type { AppEnv } from "../app/env.js"
 import { parseEnv } from "../config/env.js"
 import { getSystemDb, initDb } from "../db/client.js"
@@ -15,6 +17,7 @@ import {
   oauthAccessTokens,
   oauthClients,
   oauthConsents,
+  oauthRefreshTokens,
   organizations,
   sessions,
 } from "../db/schema/auth.js"
@@ -24,20 +27,29 @@ import {
   contextStorage,
   withTestRequestLogger,
 } from "../test/hono-test-logger.js"
+import { addOAuthConsent } from "../test/oauth-consent.js"
 import { type CallPrincipal, listCallOrgs, resolveCallOrg } from "./call-org.js"
+import { getAuth } from "./config.js"
 import {
   resolveOAuthGrantReference,
-  revokeOAuthGrant,
+  revokeConnectedApp,
   setOrganizations,
 } from "./oauth-grants.js"
-import { isOAuthGrantId } from "./oauth-organization.js"
+import { isOAuthGrantId, oauthAccessTokenClaims } from "./oauth-organization.js"
 import {
   requireAuth,
+  withBearerAuth,
   withCookieAuth,
   withMcpBearerAuth,
   withNetworkOrgContext,
   withOrgApiKeyAuth,
 } from "./withAuth.js"
+
+const spans = recordSpans()
+
+/** A token row holds the hash of the token, and a client row of its secret. */
+const hashed = (value: string) =>
+  createHash("sha256").update(value).digest("base64url")
 
 /**
  * User U is a member of org A (own seed) and org B (added row). Org C exists
@@ -52,6 +64,7 @@ describe("multi-org grants (Postgres)", () => {
   let orgC = { id: "", slug: "" }
   let sessionId = ""
   let clientId = ""
+  const clientSecret = generateObjectId("secret")
   const grantIds: string[] = []
 
   beforeAll(async () => {
@@ -92,6 +105,8 @@ describe("multi-org grants (Postgres)", () => {
     await db.insert(oauthClients).values({
       id: generateObjectId("oac"),
       clientId,
+      clientSecret: hashed(clientSecret),
+      tokenEndpointAuthMethod: "client_secret_post",
       redirectUris: ["http://localhost/callback"],
       createdAt: new Date(),
       updatedAt: new Date(),
@@ -126,6 +141,11 @@ describe("multi-org grants (Postgres)", () => {
     await setOrganizations({ grantId }, orgIds)
     return grantId
   }
+
+  const addConsent = (
+    referenceId: string | null,
+    owner: { userId?: string; clientId?: string } = {},
+  ) => addOAuthConsent({ userId, clientId, ...owner, referenceId })
 
   function oauth(referenceId: string | null): CallPrincipal {
     return {
@@ -213,7 +233,8 @@ describe("multi-org grants (Postgres)", () => {
 
   it("denies every org after the grant is revoked", async () => {
     const grantId = await newGrant([orgA.id, orgB.id])
-    await revokeOAuthGrant({ grantId, userId })
+    const consentId = await addConsent(grantId)
+    await revokeConnectedApp({ userId, consentId })
     expect(await resolveCallOrg(oauth(grantId), orgA.slug)).toEqual({
       ok: false,
       error: "org_not_found",
@@ -387,20 +408,6 @@ describe("multi-org grants (Postgres)", () => {
   })
 
   describe("consent grant reference", () => {
-    async function addConsent(referenceId: string, client = clientId) {
-      await getSystemDb()
-        .insert(oauthConsents)
-        .values({
-          id: generateObjectId("oacs"),
-          clientId: client,
-          userId,
-          referenceId,
-          scopes: ["openid"],
-          createdAt: new Date(),
-          updatedAt: new Date(),
-        })
-    }
-
     async function grantOrgIds(grantId: string): Promise<string[]> {
       const rows = await getSystemDb()
         .select({ id: oauthGrantOrganizations.organizationId })
@@ -465,7 +472,7 @@ describe("multi-org grants (Postgres)", () => {
     it("returns the newest consent reference outside the consent request", async () => {
       await withClient(async (client) => {
         const grantId = await newGrant([orgA.id, orgB.id])
-        await addConsent(grantId, client)
+        await addConsent(grantId, { clientId: client })
         expect(
           await resolveOAuthGrantReference({
             userId,
@@ -480,7 +487,7 @@ describe("multi-org grants (Postgres)", () => {
     it("sets the grant to exactly the selected orgs on a new consent", async () => {
       await withClient(async (client) => {
         const grantId = await newGrant([orgA.id, orgB.id])
-        await addConsent(grantId, client)
+        await addConsent(grantId, { clientId: client })
         expect(
           await resolveOAuthGrantReference({
             userId,
@@ -495,7 +502,7 @@ describe("multi-org grants (Postgres)", () => {
 
     it("makes a new grant on consent when the newest consent is legacy", async () => {
       await withClient(async (client) => {
-        await addConsent(orgA.id, client)
+        await addConsent(orgA.id, { clientId: client })
         const grantId = await resolveOAuthGrantReference({
           userId,
           clientId: client,
@@ -509,29 +516,14 @@ describe("multi-org grants (Postgres)", () => {
     })
   })
 
-  describe("revokeOAuthGrant", () => {
-    it("refuses a legacy org id reference", async () => {
-      await expect(
-        revokeOAuthGrant({ grantId: orgA.id, userId }),
-      ).rejects.toThrow()
-    })
-
+  describe("revokeConnectedApp", () => {
     it("deletes only the consents and tokens of that user", async () => {
       const grantId = await newGrant([orgA.id])
       const otherUserId = seedC?.userId ?? ""
       const db = getSystemDb()
-      for (const owner of [userId, otherUserId]) {
-        await db.insert(oauthConsents).values({
-          id: generateObjectId("oacs"),
-          clientId,
-          userId: owner,
-          referenceId: grantId,
-          scopes: ["openid"],
-          createdAt: new Date(),
-          updatedAt: new Date(),
-        })
-      }
-      await revokeOAuthGrant({ grantId, userId })
+      const consentId = await addConsent(grantId)
+      await addConsent(grantId, { userId: otherUserId })
+      await revokeConnectedApp({ userId, consentId })
       const left = await db
         .select({ userId: oauthConsents.userId })
         .from(oauthConsents)
@@ -577,25 +569,63 @@ describe("multi-org grants (Postgres)", () => {
         withNetworkOrgContext,
       )
       app.post("/mcp", (c) => c.json({ orgId: c.get("orgId") }))
+      // A REST route of an organization, with the chain of `/api/v1/:orgSlug`.
+      app.use(
+        "/orgs/:orgSlug",
+        withCookieAuth,
+        withBearerAuth,
+        requireAuth,
+        withNetworkOrgContext,
+      )
+      app.get("/orgs/:orgSlug", (c) => c.json({ orgId: c.get("orgId") }))
+      // A REST route that reads no organization.
+      app.use("/me", withCookieAuth, withBearerAuth, requireAuth)
+      app.get("/me", (c) => c.json({ userId: c.get("user")?.id }))
       return app
     }
 
-    async function opaqueTokenFor(referenceId: string): Promise<string> {
-      const token = `opaque_${generateObjectId("tok")}`
+    afterEach(async () => {
       await getSystemDb()
-        .insert(oauthAccessTokens)
-        .values({
-          id: generateObjectId("oat"),
-          token: createHash("sha256").update(token).digest("base64url"),
+        .delete(oauthConsents)
+        .where(eq(oauthConsents.clientId, clientId))
+    })
+
+    /** The row of a token that Better Auth stores, and the token. */
+    function storedToken(
+      referenceId: string | null,
+      of: { userId?: string } = {},
+    ) {
+      const token = `opaque_${generateObjectId("tok")}`
+      return {
+        token,
+        row: {
+          token: hashed(token),
           clientId,
-          sessionId,
-          userId,
+          ...(of.userId ? {} : { sessionId }),
+          userId: of.userId ?? userId,
           referenceId,
           expiresAt: new Date(Date.now() + 60 * 60 * 1000),
           createdAt: new Date(),
           scopes: ["openid"],
-        })
+        },
+      }
+    }
+
+    /** An opaque access token, without a consent. */
+    async function opaqueFor(
+      referenceId: string | null,
+      of: { userId?: string } = {},
+    ): Promise<string> {
+      const { token, row } = storedToken(referenceId, of)
+      await getSystemDb()
+        .insert(oauthAccessTokens)
+        .values({ id: generateObjectId("oat"), ...row })
       return token
+    }
+
+    async function opaqueTokenFor(referenceId: string): Promise<string> {
+      await addConsent(referenceId)
+      return opaqueFor(referenceId)
     }
 
     async function call(token: string, orgSlug?: string) {
@@ -641,6 +671,323 @@ describe("multi-org grants (Postgres)", () => {
       expect(response.status).toBe(200)
       expect(await response.json()).toEqual({ orgId: orgA.id })
       expect((await call(token, orgB.slug)).status).toBe(404)
+    })
+
+    /** A signed access token, with the claims that the OAuth server gives it. */
+    async function jwtFor(
+      referenceId: string | null,
+      of: { userId?: string; clientId?: string | null } = {},
+    ): Promise<string> {
+      const client = of.clientId === undefined ? clientId : of.clientId
+      const env = parseEnv(process.env as Record<string, string | undefined>)
+      const { token } = await getAuth().api.signJWT({
+        body: {
+          payload: {
+            sub: of.userId ?? userId,
+            ...(of.userId ? {} : { sid: sessionId }),
+            scope: "openid",
+            ...(client ? { azp: client } : {}),
+            ...oauthAccessTokenClaims(referenceId),
+            aud: env.AUTH_BASE_URL,
+            iss: new URL("/.auth/api/v1/auth", env.AUTH_BASE_URL).toString(),
+          },
+        },
+      })
+      return token
+    }
+
+    function authRequest(path: string, init: RequestInit) {
+      const { AUTH_BASE_URL } = parseEnv(
+        process.env as Record<string, string | undefined>,
+      )
+      return getAuth().handler(
+        new Request(
+          new URL(`/.auth/api/v1/auth/oauth2/${path}`, AUTH_BASE_URL),
+          init,
+        ),
+      )
+    }
+
+    const userInfo = async (authorization: string) =>
+      (await authRequest("userinfo", { headers: { authorization } })).status
+
+    const introspect = async (token: string, hint = "access_token") => {
+      const response = await authRequest("introspect", {
+        method: "POST",
+        body: new URLSearchParams({
+          token,
+          token_type_hint: hint,
+          client_id: clientId,
+          client_secret: clientSecret,
+        }),
+      })
+      return ((await response.json()) as { active?: boolean }).active
+    }
+
+    const rest = async (token: string, path: string) =>
+      (
+        await createApp().request(`http://backend.test${path}`, {
+          headers: { authorization: `Bearer ${token}` },
+        })
+      ).status
+    const restOrg = (token: string) => rest(token, `/orgs/${orgA.slug}`)
+    const noOrg = (token: string) => rest(token, "/me")
+
+    /** The answer to one token on each kind of route. */
+    const answers = async (token: string) => ({
+      mcp: (await call(token, orgA.slug)).status,
+      restOrg: await restOrg(token),
+      noOrg: await noOrg(token),
+      userInfo: await userInfo(`Bearer ${token}`),
+      active: await introspect(token),
+    })
+    const live = {
+      mcp: 200,
+      restOrg: 200,
+      noOrg: 200,
+      userInfo: 200,
+      active: true,
+    }
+    const refused = {
+      mcp: 401,
+      restOrg: 401,
+      noOrg: 401,
+      userInfo: 401,
+      active: false,
+    }
+
+    const consentRow = (id: string) => eq(oauthConsents.id, id)
+
+    describe.each([
+      ["a grant", () => newGrant([orgA.id])],
+      ["a legacy org", async () => orgA.id],
+      ["no reference", async () => null],
+    ])("the connection of %s", (_, reference) => {
+      it.each([
+        ["a signed", jwtFor],
+        ["an opaque", opaqueFor],
+      ])(
+        "ends for %s token on each route, and only for the user that revokes it",
+        async (_kind, tokenFor) => {
+          const referenceId = await reference()
+          const consentId = await addConsent(referenceId)
+          const otherUserId = seedC?.userId ?? ""
+          const otherConsent = await addConsent(referenceId, {
+            userId: otherUserId,
+          })
+          const token = await tokenFor(referenceId)
+          const otherToken = await tokenFor(referenceId, {
+            userId: otherUserId,
+          })
+          expect(await answers(token)).toEqual(live)
+
+          // Only the consent is gone: the row of an opaque token is still there.
+          const [consent] = await getSystemDb()
+            .delete(oauthConsents)
+            .where(consentRow(consentId))
+            .returning()
+          if (!consent) throw new Error("the consent was not there")
+          expect(await answers(token)).toEqual(refused)
+          const response = await call(token, orgA.slug)
+          expect(response.headers.get("www-authenticate")).toContain(
+            "The access token was revoked",
+          )
+          await getSystemDb().insert(oauthConsents).values(consent)
+          expect(await answers(token)).toEqual(live)
+
+          expect(await revokeConnectedApp({ userId, consentId })).toBe(true)
+          expect(await answers(token)).toEqual(refused)
+          expect(await answers(otherToken)).toMatchObject({
+            noOrg: 200,
+            userInfo: 200,
+            active: true,
+          })
+          await revokeConnectedApp({
+            userId: otherUserId,
+            consentId: otherConsent,
+          })
+        },
+      )
+
+      it("ends for a refresh token that a client introspects", async () => {
+        const referenceId = await reference()
+        const consentId = await addConsent(referenceId)
+        const { token, row } = storedToken(referenceId)
+        await getSystemDb()
+          .insert(oauthRefreshTokens)
+          .values({ id: generateObjectId("ort"), ...row })
+        expect(await introspect(token, "refresh_token")).toBe(true)
+        expect(await introspect(`bearer  ${token}`, "refresh_token")).toBe(true)
+        await getSystemDb().delete(oauthConsents).where(consentRow(consentId))
+        expect(await introspect(token, "refresh_token")).toBe(false)
+        expect(await introspect(`bearer  ${token}`, "refresh_token")).toBe(
+          false,
+        )
+      })
+    })
+
+    // Better Auth reads each of these forms, so each one gets the same answer.
+    it.each([
+      ["a signed", jwtFor],
+      ["an opaque", opaqueFor],
+    ])(
+      "treats %s token the same in each form that Better Auth reads",
+      async (kind, tokenFor) => {
+        const grantId = await newGrant([orgA.id])
+        const consentId = await addConsent(grantId)
+        const token = await tokenFor(grantId)
+        const values = [token]
+        // The signature of a JWT can hold a space.
+        if (kind === "a signed")
+          values.push(`${token.slice(0, -4)} ${token.slice(-4)}`)
+        const forms = values.flatMap((value) => [
+          `Bearer ${value}`,
+          `bearer   ${value}`,
+          `BEARER\t${value}`,
+          value,
+        ])
+        // The user info refuses `DPoP` for each token that has no DPoP key.
+        const introspectedForms = [...forms, `DPoP ${token}`]
+        const each = async () => ({
+          userInfo: await Promise.all(forms.map(userInfo)),
+          body: await Promise.all(
+            values.map(
+              async (value) =>
+                (
+                  await authRequest("userinfo", {
+                    method: "POST",
+                    body: new URLSearchParams({ access_token: value }),
+                  })
+                ).status,
+            ),
+          ),
+          active: await Promise.all(
+            introspectedForms.map((form) => introspect(form)),
+          ),
+        })
+        expect(await each()).toEqual({
+          userInfo: forms.map(() => 200),
+          body: values.map(() => 200),
+          active: introspectedForms.map(() => true),
+        })
+        await getSystemDb().delete(oauthConsents).where(consentRow(consentId))
+        expect(await each()).toEqual({
+          userInfo: forms.map(() => 401),
+          body: values.map(() => 401),
+          active: introspectedForms.map(() => false),
+        })
+      },
+    )
+
+    it.each([
+      ["a signed", jwtFor],
+      ["an opaque", opaqueFor],
+    ])(
+      "reads the consent of %s token one time for each request",
+      async (_kind, tokenFor) => {
+        const grantId = await newGrant([orgA.id])
+        const consentId = await addConsent(grantId)
+        const token = await tokenFor(grantId)
+        const consentReads = async (request: () => Promise<unknown>) => {
+          spans.reset()
+          // A query has a span only inside another span.
+          const answer = await trace
+            .getTracer("test")
+            .startActiveSpan("request", (span) =>
+              request().finally(() => span.end()),
+            )
+          const reads = spans
+            .finishedSpans()
+            .filter((span) =>
+              String(span.attributes["db.query.text"]).includes(
+                "oauth_consents",
+              ),
+            ).length
+          return { answer, reads }
+        }
+        expect(
+          await consentReads(async () => (await call(token, orgA.slug)).json()),
+        ).toEqual({ answer: { orgId: orgA.id }, reads: 1 })
+        for (const route of [restOrg, noOrg])
+          expect(await consentReads(() => route(token))).toEqual({
+            answer: 200,
+            reads: 1,
+          })
+        expect(await consentReads(() => userInfo(`Bearer ${token}`))).toEqual({
+          answer: 200,
+          reads: 1,
+        })
+        expect(await consentReads(() => introspect(token))).toEqual({
+          answer: true,
+          reads: 1,
+        })
+        await revokeConnectedApp({ userId, consentId })
+      },
+    )
+
+    it("does not accept the token of a revoked connection again after a new consent", async () => {
+      const consentId = await addConsent(orgA.id)
+      const token = await jwtFor(orgA.id)
+      await revokeConnectedApp({ userId, consentId })
+      const grantId = await newGrant([orgA.id])
+      const renewed = await addConsent(grantId)
+      expect(await answers(token)).toEqual(refused)
+      expect(await answers(await jwtFor(grantId))).toEqual(live)
+      await revokeConnectedApp({ userId, consentId: renewed })
+    })
+
+    it("accepts the signed token of a client with no consent only while the server lets the client skip the consent page", async () => {
+      const skips = `${clientId}_skips`
+      await getSystemDb()
+        .insert(oauthClients)
+        .values({
+          id: generateObjectId("oac"),
+          clientId: skips,
+          redirectUris: ["http://localhost/callback"],
+          skipConsent: true,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+          userId,
+        })
+      const token = await jwtFor(orgA.id, { clientId: skips })
+      expect((await call(token)).status).toBe(200)
+      await getSystemDb()
+        .update(oauthClients)
+        .set({ skipConsent: false })
+        .where(eq(oauthClients.clientId, skips))
+      expect((await call(token)).status).toBe(401)
+      await getSystemDb()
+        .delete(oauthClients)
+        .where(eq(oauthClients.clientId, skips))
+      expect((await call(token)).status).toBe(401)
+    })
+
+    it("refuses the token of a revoked grant also while its client can skip the consent page", async () => {
+      const setSkip = (skipConsent: boolean) =>
+        getSystemDb()
+          .update(oauthClients)
+          .set({ skipConsent })
+          .where(eq(oauthClients.clientId, clientId))
+      const grantId = await newGrant([orgA.id])
+      const consentId = await addConsent(grantId)
+      const token = await jwtFor(grantId)
+      await setSkip(true)
+      try {
+        expect(await answers(token)).toEqual(live)
+        await revokeConnectedApp({ userId, consentId })
+        expect(await answers(token)).toEqual(refused)
+      } finally {
+        await setSkip(false)
+      }
+    })
+
+    it("refuses a signed token that names an org and no client", async () => {
+      expect(
+        (await call(await jwtFor(orgA.id, { clientId: null }))).status,
+      ).toBe(401)
+      expect(
+        (await call(await jwtFor(null, { clientId: null }), orgA.slug)).status,
+      ).toBe(200)
     })
 
     it("lets a personal API key reach a named membership and asks for an org without one", async () => {

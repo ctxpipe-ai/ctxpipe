@@ -1,6 +1,6 @@
 {
   "name": "@ctxpipe/aws-cdk",
-  "version": "4.0.0",
+  "version": "4.0.1",
   "private": false,
   "description": "AWS CDK construct library for self-hosting ctxpipe",
   "keywords": [

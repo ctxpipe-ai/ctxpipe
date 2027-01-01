@@ -9,6 +9,7 @@ import {
   updateConfluenceSpaceSyncState,
 } from "../../models/atlassian-connector.js"
 import { getConfluenceSyncTargetWithRepoByConnectionId } from "../../models/confluence-sync-target.js"
+import { confluenceClientFor } from "../../services/confluence/client.js"
 import { parseConfluenceConfigYamlContent } from "../../services/confluence/config-yaml.js"
 import { captureConfluenceContent } from "../../services/confluence/sync.js"
 import { defineWorkflow } from "../defineObservedWorkflow.js"
@@ -102,20 +103,14 @@ export const confluenceSyncSpace = defineWorkflow(
           input.orgId,
           input.connectionId,
         )
+        const client = confluenceClientFor(installation, env)
         if (
-          !installation?.appSystemToken ||
-          installation.cloudId !== context.cloudId ||
-          installation.atlassianApiBaseUrl !== context.atlassianApiBaseUrl ||
-          ["revoked", "uninstalled"].includes(installation.status)
+          client?.cloudId !== context.cloudId ||
+          client.atlassianApiBaseUrl !== context.atlassianApiBaseUrl
         )
           throw new Error("Confluence authorization changed")
         return captureConfluenceContent({
-          forgeInstallation: {
-            id: installation.id,
-            cloudId: context.cloudId,
-            appSystemToken: installation.appSystemToken,
-            atlassianApiBaseUrl: context.atlassianApiBaseUrl,
-          },
+          forgeInstallation: client,
           config: context.config,
           existingPaths: context.captured.paths,
           existingBlobs: context.captured.blobs,

@@ -1,0 +1,25 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.ctxpipe-ai/ctxpipe",
+  "title": "ctxpipe",
+  "description": "Knowledge management for your software factory. Search code, docs, issues, chats and decisions.",
+  "version": "1.0.0",
+  "websiteUrl": "https://www.ctxpipe.ai",
+  "repository": {
+    "url": "https://github.com/ctxpipe-ai/ctxpipe",
+    "source": "github"
+  },
+  "icons": [
+    {
+      "src": "https://www.ctxpipe.ai/apple-touch-icon.png",
+      "mimeType": "image/png",
+      "sizes": ["180x180"]
+    }
+  ],
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://app.ctxpipe.ai/mcp"
+    }
+  ]
+}

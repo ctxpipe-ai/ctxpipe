@@ -4,13 +4,14 @@
   "private": true,
   "scripts": {
     "dev": "next dev --port 3003",
-    "build": "next build && node --test build.test.mjs",
+    "build": "next build && node --test build.test.mjs lib/consent.test.mjs",
     "start": "next start --port 3003"
   },
   "dependencies": {
     "fumadocs-core": "^15.0.0",
     "fumadocs-mdx": "~14.0.0",
     "fumadocs-ui": "^15.0.0",
+    "geist": "^1.10.0",
     "next": "^15.3.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

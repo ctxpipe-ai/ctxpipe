@@ -5,12 +5,12 @@ import { config } from "dotenv"
 import { eq, inArray, type SQL, sql } from "drizzle-orm"
 import pg from "pg"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { z } from "zod"
 
 import { closeDb, initDb, withOrgDbContext } from "../db/client.js"
 import { ownerUrlForMigrate } from "../db/owner-migrate-url.js"
 import { workspaceWriteJobs } from "../db/schema/workspaces.js"
 import { openWorkflowNamespaceId } from "../openworkflow/namespace.js"
+import { planNodes } from "../test/plan-nodes.js"
 import { failJobsWithEndedRun } from "./workspace-write-jobs.js"
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url))
@@ -20,34 +20,6 @@ const connectionString = process.env.DATABASE_URL
 const suffix = `${Date.now()}_${Math.random().toString(36).slice(2)}`
 const orgId = `org_test_read_plans_${suffix}`
 const workspaceId = `ws_test_read_plans_${suffix}`
-
-type PlanNode = {
-  "Node Type": string
-  "Relation Name"?: string
-  "Index Name"?: string
-  Plans?: PlanNode[]
-}
-
-const planNode: z.ZodType<PlanNode> = z.lazy(() =>
-  z.object({
-    "Node Type": z.string(),
-    "Relation Name": z.string().optional(),
-    "Index Name": z.string().optional(),
-    Plans: z.array(planNode).optional(),
-  }),
-)
-
-/** Every node of an EXPLAIN (FORMAT JSON) plan. */
-function planNodes(plan: unknown): PlanNode[] {
-  const nodes: PlanNode[] = []
-  const visit = (node: PlanNode) => {
-    nodes.push(node)
-    for (const child of node.Plans ?? []) visit(child)
-  }
-  for (const root of z.array(z.object({ Plan: planNode })).parse(plan))
-    visit(root.Plan)
-  return nodes
-}
 
 /** Each scan of `relation` in a JSON plan, with its node type and index. */
 function scansOf(plan: unknown, relation: string) {

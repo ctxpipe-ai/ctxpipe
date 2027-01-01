@@ -1,10 +1,10 @@
 import { OpenAPIHono } from "@hono/zod-openapi"
-import { parseError } from "evlog"
 import {
   type BetterAuthInstance,
   createAuthMiddleware,
 } from "evlog/better-auth"
 import { evlog } from "evlog/hono"
+import type { ErrorHandler } from "hono"
 import { contextStorage, getContext } from "hono/context-storage"
 import { cors } from "hono/cors"
 import type { ContentfulStatusCode } from "hono/utils/http-status"
@@ -13,6 +13,7 @@ import { requestSession } from "../auth/withAuth.js"
 import { parseEnv } from "../config/env.js"
 import { initDb } from "../db/client.js"
 import { httpWideEventMessage } from "../domain/workspaces/opencode-chat-stream.js"
+import { callerError } from "../lib/caller-error.js"
 import { backendOtelMiddleware } from "../observability/http.js"
 import { log } from "../observability/logger.js"
 import { registerAuthRoutes } from "../routes/auth.js"
@@ -42,6 +43,36 @@ export const betterAuthIdentifyExclude = [
   "/favicon.ico",
   "/@**",
 ] as const
+
+/**
+ * The answer of each request that fails. Only an error that our code made for
+ * the caller keeps its text (`callerError`); the log has every error.
+ */
+export const answerError: ErrorHandler<AppEnv> = (error, c) => {
+  // Dev: UI is proxied to Vite; clients often abort in-flight module/CSS streams
+  // (navigation, HMR, duplicate requests). Those must not become JSON 500 bodies.
+  // Only when the client itself went away: another abort is a failure.
+  const isAbort =
+    (error instanceof DOMException || error instanceof Error) &&
+    error.name === "AbortError"
+  if (isAbort && c.req.raw.signal.aborted) {
+    return new Response(null, { status: 499 })
+  }
+
+  const requestLog = c.get("log")
+  if (requestLog) {
+    requestLog.error(error)
+  } else {
+    log.error({
+      message: error instanceof Error ? error.message : String(error),
+      error: error instanceof Error ? error.stack : String(error),
+    })
+  }
+  const answer = callerError(error)
+  if (!answer) return c.json({ message: "Internal server error" }, 500)
+  const { status, ...body } = answer
+  return c.json(body, status as ContentfulStatusCode)
+}
 
 export function createApp() {
   const env = parseEnv(process.env as Record<string, string | undefined>)
@@ -115,37 +146,7 @@ export function createApp() {
     await next()
   })
 
-  app.onError((error, c) => {
-    // Dev: UI is proxied to Vite; clients often abort in-flight module/CSS streams
-    // (navigation, HMR, duplicate requests). Those must not become JSON 500 bodies.
-    const isAbort =
-      (error instanceof DOMException && error.name === "AbortError") ||
-      (error instanceof Error && error.name === "AbortError")
-    if (isAbort) {
-      return new Response(null, { status: 499 })
-    }
-
-    const requestLog = c.get("log")
-    if (requestLog) {
-      requestLog.error(error)
-    } else {
-      log.error({
-        message: error instanceof Error ? error.message : String(error),
-        error: error instanceof Error ? error.stack : String(error),
-      })
-    }
-    const parsed = parseError(error)
-
-    return c.json(
-      {
-        message: parsed.message,
-        why: parsed.why,
-        fix: parsed.fix,
-        link: parsed.link,
-      },
-      parsed.status as ContentfulStatusCode,
-    )
-  })
+  app.onError(answerError)
 
   // auth
   registerAuthRoutes(app)

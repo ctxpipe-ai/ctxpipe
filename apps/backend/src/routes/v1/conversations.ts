@@ -84,6 +84,7 @@ import {
   readySandboxHandle,
   sandboxAtCapacityResponse,
 } from "./conversation-files-routes.js"
+import { refuseGithubAccess } from "./refuse-github-access.js"
 
 const ErrorResponseSchema = z
   .object({ error: z.string() })
@@ -1460,7 +1461,7 @@ export const conversationRoutes = new OpenAPIHono<AppEnv>()
       env,
       githubConnectionId: revision.remote.connectionId ?? undefined,
       pullNumber: conversation.lastChatPrNumber,
-    })
+    }).catch(refuseGithubAccess)
     const current = await getConversation(conversationId)
     if (
       !state ||

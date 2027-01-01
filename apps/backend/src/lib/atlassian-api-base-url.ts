@@ -36,14 +36,17 @@ export function validateAtlassianProductApiBaseUrl(
   return `${u.origin}${path}`
 }
 
-/** Prefer FIT-derived base URL from DB; otherwise template + cloudId. */
+/**
+ * Prefer FIT-derived base URL from DB; otherwise template + cloudId. The caller
+ * sends a credential there, so a stored URL of another host is not used.
+ */
 export function resolveAtlassianConfluenceApiBaseUrl(installation: {
   cloudId: string
   atlassianApiBaseUrl: string | null
 }): string {
-  const stored = installation.atlassianApiBaseUrl?.trim()
-  if (stored) {
-    return stored.replace(/\/+$/, "")
-  }
-  return `https://api.atlassian.com/ex/confluence/${installation.cloudId}`
+  return (
+    validateAtlassianProductApiBaseUrl(
+      installation.atlassianApiBaseUrl ?? "",
+    ) ?? `https://api.atlassian.com/ex/confluence/${installation.cloudId}`
+  )
 }
