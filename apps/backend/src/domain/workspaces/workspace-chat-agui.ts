@@ -68,8 +68,13 @@ function errorChain(error: unknown): string {
  * gives a general text, and its own text goes to the log.
  *
  * The turn log (`workspace-chat-turn`) has the message of a failed run too.
- * This line also has the causes and the stack, and it is there for a turn
- * that fails before its run starts.
+ * This line is there also for a turn that fails before its run starts. What
+ * it has depends on how the error comes:
+ * - An error that is thrown: the message, the causes and the stack. A database
+ *   error has the query and the Postgres code in place of the stack.
+ * - An error that the chat engine reports as an event: the message, the code,
+ *   the error type and the request id of the model provider. The event holds
+ *   no cause and no stack.
  */
 export async function* withUserRunErrors(
   stream: AsyncIterable<StreamChunk>,

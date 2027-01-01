@@ -333,8 +333,13 @@ clones the repository again while a new base builds.
 - "Internal server error" and "The chat turn failed. Send the message again."
   tell the user that something failed. The cause is in the
   [backend log](#logs), at the time of the request.
-- For a chat turn, look for the step `workspace-chat-run-error`. Its message is
-  the error of the model provider, the sandbox or the database.
+- For a chat turn, look for the step `workspace-chat-run-error`. An error of the
+  database, or of the start of the sandbox, has its message and its causes.
+- An error that the chat engine reports during the turn, for example an error
+  of the model provider, has its message. When the engine gives them, the line
+  also has the code, the error type and the request id (`providerRequestId`).
+  The line has no cause and no stack. Give the request id to the model provider
+  when you ask about the error.
 
 ### App loads but sign-in fails
 
