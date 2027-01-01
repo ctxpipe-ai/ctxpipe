@@ -40,6 +40,9 @@ export class AgentVaultUnavailableError extends Error {
   }
 }
 
+/** A setting of Agent Vault is missing. Its message names the setting, for the user. */
+export class AgentVaultSettingError extends AgentVaultUnavailableError {}
+
 export type AgentVaultAccess = {
   /** The API, for example `http://agent-vault:14321`. */
   address: string
@@ -92,7 +95,7 @@ export function agentVaultAccess(
     ownerPassword: async () => {
       if (value) return value
       if (!file)
-        throw new AgentVaultUnavailableError(
+        throw new AgentVaultSettingError(
           "The Agent Vault owner password is not configured",
         )
       return (await readFile(file, "utf8")).trim()

@@ -31,7 +31,7 @@ import { eq } from "drizzle-orm"
 import { parseEnv } from "../../config/env.js"
 import { getSystemDb } from "../../db/client.js"
 import { organizations } from "../../db/schema/auth.js"
-import { isPublicError } from "../../lib/public-error.js"
+import { PublicError } from "../../lib/public-error.js"
 import { loadConversationTurns } from "../../models/conversation-messages.js"
 import { saveConversationTurnChanges } from "../../models/conversation-turn-changes.js"
 import { getRepoReadCloneToken } from "../../models/github-installation.js"
@@ -40,8 +40,11 @@ import {
   SandboxInstanceOwnershipConflict,
 } from "../../models/workspace-sandboxes.js"
 import { getLogger, log } from "../../observability/logger.js"
-import { AgentVaultUnavailableError, type RunVault } from "./agent-vault.js"
-import { ChatRefusedError } from "./chat-refused-error.js"
+import {
+  AgentVaultSettingError,
+  AgentVaultUnavailableError,
+  type RunVault,
+} from "./agent-vault.js"
 import {
   WORKSPACE_CHAT_CLONE_BRANCH_SECRET,
   WORKSPACE_CHAT_CLONE_SHA_SECRET,
@@ -444,7 +447,7 @@ async function* streamTanstackWorkspaceChatBody(
   const turn = { ...input, ...resolved, runId: turnId }
   await turn.onUserPersist?.()
   const prepared = await startWorkspaceChat(turn)
-  if (!prepared.ok) throw new ChatRefusedError(prepared.error)
+  if (!prepared.ok) throw new PublicError(prepared.error)
   // The title starts when the run is accepted (its first event). A rejected
   // run must not spend a model call or rename the conversation.
   let titleStarted = false
@@ -1264,16 +1267,17 @@ async function resolveWorkspaceChatOrgSlug(
  * The answer when the setup of the deployment stops a chat. A text that our
  * code wrote about a setting stays; the log has each error.
  */
-export function chatSetupFailed(error: unknown) {
+function chatSetupFailed(error: unknown) {
   getLogger().error(error instanceof Error ? error : new Error(String(error)), {
     step: "workspace-chat-setup",
   })
   return {
     ok: false as const,
     status: 503 as const,
-    error: isPublicError(error)
-      ? error.message
-      : "Workspace chat is not available now. Try again later.",
+    error:
+      error instanceof PublicError
+        ? error.message
+        : "Workspace chat is not available now. Try again later.",
   }
 }
 
@@ -1434,7 +1438,9 @@ async function buildWorkspaceChatSandbox(
         ok: false as const,
         status: 503 as const,
         error:
-          "Workspace chat is unavailable: Agent Vault did not answer, or it refused the backend.",
+          error instanceof AgentVaultSettingError
+            ? `Workspace chat is unavailable: ${error.message}`
+            : "Workspace chat is unavailable: Agent Vault did not answer, or it refused the backend.",
       }
     }
   }

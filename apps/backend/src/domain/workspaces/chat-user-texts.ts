@@ -1,11 +1,5 @@
 import { ORG_RUNNING_SANDBOX_LIMIT } from "./chat-lifecycle.js"
 
-/** A chat turn that ctxpipe refuses. Its message is for the user. */
-export class ChatRefusedError extends Error {
-  /** A code in the run error, for a client that tells refusals apart. */
-  readonly code?: string
-}
-
 /** What a chat shows when no sandbox is free. */
 export const SANDBOX_CAPACITY_TEXTS = {
   deploy:

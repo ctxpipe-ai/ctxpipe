@@ -1,7 +1,8 @@
 import type { StreamChunk } from "@tanstack/ai"
 import { expect, it } from "vitest"
 
-import { ChatRefusedError, EMPTY_ANSWER_TEXT } from "./chat-refused-error.js"
+import { PublicError } from "../../lib/public-error.js"
+import { EMPTY_ANSWER_TEXT } from "./chat-user-texts.js"
 import { SandboxCapacityError } from "./conversation-sandbox-lifecycle.js"
 import {
   withUserRunErrors,
@@ -12,7 +13,10 @@ const FAILED = "The chat turn failed. Send the message again."
 const INTERNAL = "internal-detail"
 
 /** What the client reads of a stream that ends with `end`. */
-async function clientText(end: StreamChunk | Error): Promise<string> {
+async function clientText(
+  end: StreamChunk | Error,
+  signal?: AbortSignal,
+): Promise<string> {
   const stream = async function* () {
     yield {
       type: "TEXT_MESSAGE_CONTENT",
@@ -23,7 +27,7 @@ async function clientText(end: StreamChunk | Error): Promise<string> {
     yield end
   }
   const text = await workspaceChatHttpResponse(
-    withUserRunErrors(stream(), "conv_test"),
+    withUserRunErrors(stream(), { conversationId: "conv_test", signal }),
   ).text()
   expect(text).toContain('"delta":"Hi"')
   expect(text).not.toContain(INTERNAL)
@@ -51,13 +55,21 @@ it.each([
     "a run error of the model provider with a code of ours",
     runError({ code: "empty-answer", rawEvent: { body: INTERNAL } }),
   ],
+  [
+    "an abort that the user did not ask for",
+    new DOMException(INTERNAL, "AbortError"),
+  ],
+  [
+    "a run that stopped with no stop of the user",
+    runError({ message: "Request aborted", code: "aborted" }),
+  ],
 ])("replaces the text of %s", async (_name, end) => {
   expect(await clientText(end)).toContain(FAILED)
 })
 
 it.each([
   ["thrown sandbox limit", new SandboxCapacityError("deploy")],
-  ["thrown refusal", new ChatRefusedError("workspace_required")],
+  ["thrown refusal", new PublicError("workspace_required")],
   [
     "sandbox limit that the chat engine sends",
     runError({
@@ -73,7 +85,6 @@ it.each([
       rawEvent: { body: INTERNAL },
     }),
   ],
-  ["stopped run", runError({ message: "Request aborted", code: "aborted" })],
 ])("keeps the text for the user: %s", async (_name, end) => {
   const text = await clientText(end)
   expect(text).toContain((end as { message: string }).message)
@@ -82,7 +93,19 @@ it.each([
 
 it("masks a credential in a text for the user", async () => {
   const token = `ghs_${"a".repeat(36)}`
-  const text = await clientText(new ChatRefusedError(`No access with ${token}`))
+  const text = await clientText(new PublicError(`No access with ${token}`))
   expect(text).toContain("No access with")
   expect(text).not.toContain(token)
+})
+
+it("tells a turn that the user stopped from a failed turn", async () => {
+  const stopped = AbortSignal.abort()
+  for (const end of [
+    new DOMException(INTERNAL, "AbortError"),
+    runError({ message: "Request aborted", code: "aborted" }),
+  ]) {
+    const text = await clientText(end, stopped)
+    expect(text).toContain("Request aborted")
+    expect(text).not.toContain(FAILED)
+  }
 })

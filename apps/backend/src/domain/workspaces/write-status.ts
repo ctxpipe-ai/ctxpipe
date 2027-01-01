@@ -1,4 +1,4 @@
-import { isGithubRateLimitError } from "../../services/github/installation-write-client.js"
+import { isGithubRateLimitError } from "../../services/github/rate-limit.js"
 import { normalizeWorkspaceRepositoryUrl } from "./slug.js"
 
 export const WORKSPACE_WRITE_STATUSES = {

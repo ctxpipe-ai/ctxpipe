@@ -18,7 +18,6 @@ import {
   chatRequestErrorMessage,
   parseConversationChatRequest,
 } from "../../domain/conversations/transport.js"
-import { ChatRefusedError } from "../../domain/workspaces/chat-refused-error.js"
 import { stoppingSandboxWhenDone } from "../../domain/workspaces/conversation-sandbox-lifecycle.js"
 import {
   conversationHasStoredTurns,
@@ -30,6 +29,7 @@ import {
   persistWorkspaceChatUserTurnListed,
   resolveWorkspaceChatSendRuntime,
 } from "../../domain/workspaces/workspace-chat-send-runtime.js"
+import { PublicError } from "../../lib/public-error.js"
 import { discardUnstartedConversation } from "../../models/conversations.js"
 import {
   createLogger,
@@ -202,7 +202,7 @@ export const conversationWebSocketHandlers = {
             signal: ctx.signal,
             sessionId: ws.data.sessionId,
           }),
-          ws.data.conversationId,
+          { conversationId: ws.data.conversationId, signal: ctx.signal },
         ),
       { endLostRun: (runId) => endLostRun(ws.data, runId) },
     )
@@ -296,7 +296,7 @@ async function* streamWorkspaceChatSocketTurn(input: {
   // A socket stays open after a sign-out, a ban or a removal from the
   // organization, so each turn checks the user again.
   if (!(await socketUserMayAct(input))) {
-    throw new ChatRefusedError("unauthorized")
+    throw new PublicError("unauthorized")
   }
   // toWebSocketStream already validated the official run. Reconstruct the
   // same AG-UI body (tools/context/state are required arrays/objects) so the
@@ -318,12 +318,10 @@ async function* streamWorkspaceChatSocketTurn(input: {
       step: "workspace-chat-ws-parse",
       message: error instanceof Error ? error.message : String(error),
     })
-    throw new ChatRefusedError(
-      chatRequestErrorMessage(error, "Invalid AG-UI frame"),
-    )
+    throw new PublicError(chatRequestErrorMessage(error, "Invalid AG-UI frame"))
   }
   if (!parsed.prompt || !parsed.workspaceId.trim()) {
-    throw new ChatRefusedError("workspace_required")
+    throw new PublicError("workspace_required")
   }
   const stream = streamTanstackWorkspaceChat({
     conversationId: input.conversationId,

@@ -2,7 +2,7 @@ import { createError } from "evlog"
 import { RequestError } from "octokit"
 
 import { GIT_REMOTE_ACCESS_MESSAGES } from "../../services/git/clone-tree.js"
-import { isGithubRateLimitError } from "../../services/github/installation-write-client.js"
+import { isGithubRateLimitError } from "../../services/github/rate-limit.js"
 
 /**
  * For the `catch` of a GitHub call in a route. When GitHub refuses the access

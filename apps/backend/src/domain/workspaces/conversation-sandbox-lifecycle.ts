@@ -7,6 +7,7 @@ import { and, eq } from "drizzle-orm"
 import { getSystemDb, withOrgDbContext } from "../../db/client.js"
 import { organizations } from "../../db/schema/auth.js"
 import { workspaces } from "../../db/schema/workspaces.js"
+import { PublicError } from "../../lib/public-error.js"
 import { listOrgConversationsForSandboxGc } from "../../models/conversations.js"
 import {
   BASE_BUILD_LEASE_MS,
@@ -34,10 +35,7 @@ import {
   ORG_INGEST_SANDBOX_LIMIT,
   ORG_RUNNING_SANDBOX_LIMIT,
 } from "./chat-lifecycle.js"
-import {
-  ChatRefusedError,
-  SANDBOX_CAPACITY_TEXTS,
-} from "./chat-refused-error.js"
+import { SANDBOX_CAPACITY_TEXTS } from "./chat-user-texts.js"
 import { pushBeforeSandboxDelete } from "./conversation-branch-push.js"
 import type { WorkspaceRevision } from "./revision.js"
 import {
@@ -68,7 +66,7 @@ import {
  */
 const RETRY_GRID_MS = 5 * 60_000
 
-export class SandboxCapacityError extends ChatRefusedError {
+export class SandboxCapacityError extends PublicError {
   /** Carried into the chat stream's RUN_ERROR, so clients can tell it apart. */
   readonly code = "sandbox_capacity"
   /** `limit`: the organization uses its slots, or the deploy its agent tasks. */

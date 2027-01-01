@@ -141,7 +141,10 @@ export function workspaceChatStreamResponse(
             },
             stream,
           ),
-      chatInput.conversationId,
+      {
+        conversationId: chatInput.conversationId,
+        signal: chatInput.abortSignal ?? request?.signal,
+      },
     ),
     format,
     request,

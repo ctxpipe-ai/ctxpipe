@@ -15,6 +15,7 @@ import {
   listOrgWorkspaces,
 } from "../../models/workspaces.js"
 import { workspaceRepositoryPath } from "../git/root-folder.js"
+import { githubErrorHeaders, isGithubRateLimitError } from "./rate-limit.js"
 
 type InstallationContext = NonNullable<
   Awaited<ReturnType<typeof getInstallationOctokitForOrg>>
@@ -86,39 +87,6 @@ export type CommitFile = {
 }
 
 const GITHUB_API_MAX_ATTEMPTS = 3
-
-function githubErrorHeaders(
-  error: unknown,
-): Record<string, string | number | undefined> {
-  if (
-    !error ||
-    typeof error !== "object" ||
-    !("response" in error) ||
-    !error.response ||
-    typeof error.response !== "object" ||
-    !("headers" in error.response) ||
-    !error.response.headers ||
-    typeof error.response.headers !== "object"
-  ) {
-    return {}
-  }
-  return error.response.headers as Record<string, string | number | undefined>
-}
-
-/** GitHub limits the calls: a 429, or a 403 that is not a refused access. */
-export function isGithubRateLimitError(error: unknown): boolean {
-  const st = (error as { status?: number }).status
-  const headers = githubErrorHeaders(error)
-  const message = error instanceof Error ? error.message.toLowerCase() : ""
-  return (
-    st === 429 ||
-    (st === 403 &&
-      (headers["retry-after"] !== undefined ||
-        String(headers["x-ratelimit-remaining"]) === "0" ||
-        message.includes("rate limit") ||
-        message.includes("abuse detection")))
-  )
-}
 
 function isTransientGithubError(error: unknown): boolean {
   const st = (error as { status?: number }).status

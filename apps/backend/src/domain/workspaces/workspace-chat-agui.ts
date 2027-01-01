@@ -7,14 +7,13 @@ import { DrizzleQueryError } from "drizzle-orm"
 import { DatabaseError } from "pg"
 
 import { callerError } from "../../lib/caller-error.js"
+import { PublicError } from "../../lib/public-error.js"
 import { log } from "../../observability/logger.js"
-import {
-  ChatRefusedError,
-  EMPTY_ANSWER_TEXT,
-  SANDBOX_CAPACITY_TEXTS,
-} from "./chat-refused-error.js"
+import { EMPTY_ANSWER_TEXT, SANDBOX_CAPACITY_TEXTS } from "./chat-user-texts.js"
 import { maskCredentials } from "./mask-credentials.js"
 
+/** The text that the chat engine writes for an abort. */
+const RUN_ABORTED = "Request aborted"
 const CHAT_TURN_FAILED = "The chat turn failed. Send the message again."
 
 /**
@@ -25,8 +24,6 @@ const CHAT_TURN_FAILED = "The chat turn failed. Send the message again."
 const USER_RUN_ERROR_TEXTS: ReadonlySet<string> = new Set([
   EMPTY_ANSWER_TEXT,
   ...Object.values(SANDBOX_CAPACITY_TEXTS),
-  // The chat engine writes this text for a stopped run.
-  "Request aborted",
 ])
 
 /**
@@ -48,18 +45,18 @@ function logText(error: unknown): string {
   return maskCredentials(error instanceof Error ? error.message : String(error))
 }
 
-/** An error and its causes for the log, with the place of each one. */
+/** An error and its causes for the log. A database error has no stack: it repeats the values. */
 function errorChain(error: unknown): string {
   const texts: string[] = []
   let current = error
   while (current != null && texts.length < 5) {
-    const frames =
-      current instanceof Error
-        ? (current.stack ?? "")
-            .split("\n")
-            .filter((line) => /^\s+at /.test(line))
-        : []
-    texts.push([logText(current), ...frames].join("\n"))
+    const fromDatabase =
+      current instanceof DrizzleQueryError || current instanceof DatabaseError
+    texts.push(
+      !fromDatabase && current instanceof Error && current.stack
+        ? maskCredentials(current.stack)
+        : logText(current),
+    )
     current = current instanceof Error ? current.cause : undefined
   }
   return texts.join("\nCaused by: ")
@@ -76,7 +73,11 @@ function errorChain(error: unknown): string {
  */
 export async function* withUserRunErrors(
   stream: AsyncIterable<StreamChunk>,
-  conversationId: string,
+  turn: {
+    conversationId: string
+    /** Aborts when the user stops the turn or leaves. Any other abort is a failure. */
+    signal?: AbortSignal
+  },
 ): AsyncGenerator<StreamChunk> {
   let run: { threadId?: string; runId?: string } = {}
   const runError = (message: string, code?: string) =>
@@ -90,7 +91,7 @@ export async function* withUserRunErrors(
   const logError = (error: unknown) =>
     log.error({
       step: "workspace-chat-run-error",
-      conversationId,
+      conversationId: turn.conversationId,
       turnId: run.runId,
       message: logText(error),
       error: errorChain(error),
@@ -103,7 +104,9 @@ export async function* withUserRunErrors(
         yield chunk
         continue
       }
-      const forUser = USER_RUN_ERROR_TEXTS.has(chunk.message)
+      const forUser =
+        USER_RUN_ERROR_TEXTS.has(chunk.message) ||
+        (chunk.message === RUN_ABORTED && turn.signal?.aborted)
       if (!forUser) logError(chunk.message)
       // A new chunk: the chunk of the engine can hold the answer of the model
       // provider in other fields.
@@ -113,13 +116,17 @@ export async function* withUserRunErrors(
       )
     }
   } catch (error) {
-    if (error instanceof Error && error.name === "AbortError") throw error
-    const forUser =
-      error instanceof ChatRefusedError ? error : callerError(error)
+    if (
+      error instanceof Error &&
+      error.name === "AbortError" &&
+      turn.signal?.aborted
+    )
+      throw error
+    const forUser = error instanceof PublicError ? error : callerError(error)
     if (!forUser) logError(error)
     yield runError(
       forUser ? maskCredentials(forUser.message) : CHAT_TURN_FAILED,
-      error instanceof ChatRefusedError ? error.code : undefined,
+      error instanceof PublicError ? error.code : undefined,
     )
   }
 }

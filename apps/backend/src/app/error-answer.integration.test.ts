@@ -21,12 +21,14 @@ vi.hoisted(() => vi.stubEnv("MODEL_PROVIDER_API_KEY", "test-key"))
 
 /** Part of each text that must stay out of the answer. */
 const INTERNAL = "internal-detail"
+/** A value with a line that looks like a line of a stack. */
+const VALUE = `${INTERNAL}\n    at ${INTERNAL}`
 const GENERAL = { message: "Internal server error" }
 const DENIED = { message: GIT_REMOTE_ACCESS_MESSAGES.denied }
 
 /** A read that Postgres refuses. Its error text has the query and the value. */
 const failedRead = () =>
-  getSystemDb().execute(sql`select ${INTERNAL}::text::int as n`)
+  getSystemDb().execute(sql`select ${VALUE}::text::int as n`)
 
 const thrown = (error: unknown) => () => Promise.reject(error)
 
