@@ -1,8 +1,11 @@
 import type { SandboxProvider } from "@tanstack/ai-sandbox"
 
-import { PublicError } from "../../lib/public-error.js"
 import { log } from "../../observability/logger.js"
-import { type AgentVaultAccess, agentVaultAccess } from "./agent-vault.js"
+import {
+  type AgentVaultAccess,
+  AgentVaultUnavailableError,
+  agentVaultAccess,
+} from "./agent-vault.js"
 import { type NitroChannel, nitroChannel } from "./nitro-channel.js"
 import {
   type NitroTarget,
@@ -40,15 +43,14 @@ export function nitroRuntime(): Promise<NitroRuntime> {
     const target = nitroTarget()
     const vaultAccess = agentVaultAccess(env)
     if (!vaultAccess)
-      throw new PublicError(
+      throw new AgentVaultUnavailableError(
         "Nitro agent sandboxes need Agent Vault (AGENT_VAULT_ADDR is not set)",
       )
     const authSecret = env.AUTH_SECRET?.trim()
-    if (!authSecret)
-      throw new PublicError("Nitro agent sandboxes need AUTH_SECRET")
+    if (!authSecret) throw new Error("Nitro agent sandboxes need AUTH_SECRET")
     const callbackHost = await sandboxCallbackHost(env)
     if (!callbackHost)
-      throw new PublicError(
+      throw new Error(
         "Nitro agent sandboxes need SANDBOX_CALLBACK_HOST or SANDBOX_CALLBACK_DNS_SUFFIX: the name of this process on the private network",
       )
     const channel = nitroChannel({ callbackHost, authSecret })

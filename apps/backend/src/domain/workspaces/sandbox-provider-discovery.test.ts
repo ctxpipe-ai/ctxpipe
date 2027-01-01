@@ -35,7 +35,7 @@ describe("sandbox provider selection (real Docker client)", () => {
       vi.stubEnv("SANDBOX_PROVIDER", locked)
       const failure = discoverSandboxProvider()
       await expect(failure).rejects.toThrow(
-        /the Docker daemon is not reachable$/,
+        /Docker daemon at tcp:\/\/127\.0\.0\.1:\d+ is not reachable/,
       )
       await expect(failure).rejects.toHaveProperty("cause")
     }

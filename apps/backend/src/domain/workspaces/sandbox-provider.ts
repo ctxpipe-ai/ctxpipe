@@ -7,7 +7,6 @@ import type {
 import Docker from "dockerode"
 
 import { assertNotInOrgDbContext } from "../../db/client.js"
-import { PublicError } from "../../lib/public-error.js"
 import {
   countVercelSandboxRows,
   type RunningSandboxProvider,
@@ -37,9 +36,9 @@ export function lockedSandboxProvider(
   const locked = env.SANDBOX_PROVIDER?.trim()
   if (!locked) return undefined
   if (!(SANDBOX_PROVIDERS as readonly string[]).includes(locked))
-    throw new PublicError(`Unknown SANDBOX_PROVIDER "${locked}"`)
+    throw new Error(`Unknown SANDBOX_PROVIDER "${locked}"`)
   if (locked === "unsandboxed" && env.NODE_ENV === "production")
-    throw new PublicError(
+    throw new Error(
       "SANDBOX_PROVIDER=unsandboxed is for local development only. Use docker or nitro.",
     )
   return locked as SandboxProvider
@@ -107,13 +106,9 @@ export async function discoverSandboxProvider(
     await docker.ping()
   } catch (error) {
     const daemon = env.DOCKER_HOST?.trim() || "the local Docker socket"
-    throw new PublicError(
-      "Workspace chat sandboxes are unavailable: the Docker daemon is not reachable",
-      {
-        cause: new Error(`The Docker daemon at ${daemon} did not answer`, {
-          cause: error,
-        }),
-      },
+    throw new Error(
+      `Workspace chat sandboxes are unavailable: the Docker daemon at ${daemon} is not reachable`,
+      { cause: error },
     )
   }
   return "docker"
