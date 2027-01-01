@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vitest"
 
+import { PublicError } from "../../lib/public-error.js"
 import {
   classifyUpgradeFailure,
   isTemporaryFailure,
+  knownFailureText,
+  recordedFailureReason,
+  RULES,
   safeFailureSummary,
 } from "./failure.js"
 
@@ -197,5 +201,41 @@ describe("isTemporaryFailure", () => {
           "An ingestion run of a source repository of this Workspace has not ended. The re-ingestion starts after it. The re-ingestion waited too long for its turn. Start it again.",
       }),
     ).toBe(false)
+  })
+})
+
+describe("recordedFailureReason", () => {
+  it("keeps a text that our code wrote for the user", () => {
+    const error = new PublicError("The Workspace is gone")
+    expect(recordedFailureReason(error)).toBe("The Workspace is gone")
+    // The error of a workflow step has the first error as its cause.
+    expect(
+      recordedFailureReason(new Error(error.message, { cause: error })),
+    ).toBe("The Workspace is gone")
+  })
+
+  it("keeps the class of any other error, and not its text", () => {
+    for (const [message, code] of [
+      ["fatal: Authentication failed for internal-detail", "source_access"],
+      ["429 from the provider: internal-detail", "model"],
+      ["spawn git EAGAIN internal-detail", "server_busy"],
+      ["Failed query: select internal-detail", "unknown"],
+    ]) {
+      const failureReason = recordedFailureReason(new Error(message))
+      expect(failureReason).not.toContain("internal-detail")
+      expect(
+        classifyUpgradeFailure({ status: "failed", failureReason }),
+      ).toMatchObject({ code })
+    }
+  })
+
+  it("gives each class a text that is in that class", () => {
+    for (const rule of RULES.filter((r) => r.text)) {
+      expect(knownFailureText(rule.text ?? "")).toBe(rule.text)
+      const first = RULES.find((r) =>
+        r.match.test((rule.text ?? "").toLowerCase()),
+      )
+      expect(first).toBe(rule)
+    }
   })
 })

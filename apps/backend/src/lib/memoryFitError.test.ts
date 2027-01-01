@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 
+import { GIT_REMOTE_ACCESS_MESSAGES } from "../services/git/clone-tree.js"
 import {
   CODEBASE_DIDNT_FIT_AVAILABLE_MEMORY,
   isCodesearchTaskDeath,
@@ -67,16 +68,25 @@ describe("userFacingIndexingError", () => {
     ).toBe(CODEBASE_DIDNT_FIT_AVAILABLE_MEMORY)
   })
 
-  it("passes through extract fetch failed", () => {
-    expect(userFacingIndexingError(new TypeError("fetch failed"))).toBe(
-      "fetch failed",
-    )
+  it.each([
+    GIT_REMOTE_ACCESS_MESSAGES.denied,
+    "Repository not found or access denied",
+    "Repository ingestion canceled",
+  ])("keeps a text that ctxpipe wrote for the user: %s", (text) => {
+    expect(userFacingIndexingError(new Error(text))).toBe(text)
+    expect(userFacingIndexingError(text)).toBe(text)
   })
 
-  it("passes through unrelated messages", () => {
-    expect(userFacingIndexingError(new Error("Repository not found"))).toBe(
-      "Repository not found",
+  it("gives a general text for each other error", () => {
+    expect(userFacingIndexingError(new TypeError("fetch failed"))).toBe(
+      "Repository ingestion failed",
     )
+    expect(
+      userFacingIndexingError(
+        new Error("select 1 from internal-detail"),
+        "Search index unavailable",
+      ),
+    ).toBe("Search index unavailable")
   })
 })
 

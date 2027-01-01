@@ -112,6 +112,19 @@ function mergeScipStepResult(
   return { ok: true, shardCount }
 }
 
+/** Logs the error of an index phase, and gives the text for the user. */
+function failedPhaseText(
+  error: unknown,
+  phase: string,
+  fallback: string,
+): string {
+  getLogger().error(error instanceof Error ? error : new Error(String(error)), {
+    step: "repository-index.phase-failed",
+    phase,
+  })
+  return userFacingIndexingError(error, fallback)
+}
+
 function joinIndexErrors(errors: string[]): string | undefined {
   const unique = [
     ...new Set(errors.map((error) => error.trim()).filter(Boolean)),
@@ -397,7 +410,11 @@ export const repositoryIndex = defineWorkflow(
             return { ok: true as const }
           } catch (error) {
             if (isCodesearchAdmissionBusyError(error)) throw error
-            const errorText = userFacingIndexingError(error)
+            const errorText = failedPhaseText(
+              error,
+              "zoekt",
+              "Search index unavailable",
+            )
             if (isMemoryFitFailure(error)) {
               logMilestone("repository-index.memory_exceeded", {
                 repositoryId: input.repositoryId,
@@ -493,7 +510,11 @@ export const repositoryIndex = defineWorkflow(
               return { ok: true as const }
             } catch (error) {
               if (isCodesearchAdmissionBusyError(error)) throw error
-              const errorText = userFacingIndexingError(error)
+              const errorText = failedPhaseText(
+                error,
+                `scip:${lang}`,
+                "SCIP index unavailable",
+              )
               if (isMemoryFitFailure(error)) {
                 logMilestone("repository-index.memory_exceeded", {
                   repositoryId: input.repositoryId,
@@ -535,7 +556,11 @@ export const repositoryIndex = defineWorkflow(
             return { ok: true as const, shardCount: merged.shardCount }
           } catch (error) {
             if (isCodesearchAdmissionBusyError(error)) throw error
-            const errorText = userFacingIndexingError(error)
+            const errorText = failedPhaseText(
+              error,
+              "merge-scip",
+              "SCIP index unavailable",
+            )
             if (isMemoryFitFailure(error)) {
               logMilestone("repository-index.memory_exceeded", {
                 repositoryId: input.repositoryId,

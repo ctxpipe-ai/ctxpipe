@@ -151,7 +151,7 @@ describe("Files job status route (Postgres)", () => {
       body: {
         status: "failed",
         failureReason:
-          "The write stopped before it finished. stdout maxBuffer length exceeded",
+          "The write stopped before it finished. The repository is too large for ctxpipe to read in one step.",
       },
     }
     expect(await readJob(org, endedRunJob)).toEqual(expected)

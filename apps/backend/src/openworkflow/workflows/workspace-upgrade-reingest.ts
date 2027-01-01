@@ -5,6 +5,8 @@ import type { IngestionV2Input } from "../../domain/ingestion/ingestion-run.js"
 import {
   classifyUpgradeFailure,
   isTemporaryFailure,
+  knownFailureText,
+  recordedFailureReason,
 } from "../../domain/upgrades/failure.js"
 import {
   type ReingestRepositoryReport,
@@ -34,6 +36,7 @@ import { plainGitPins } from "../../domain/workspace-sources/plain-git-pin.js"
 import { resolveRepositoryReadTip } from "../../domain/workspaces/resolve-revision.js"
 import { CODE_FORMAT } from "../../domain/workspaces/workspace-format.js"
 import { withWorkspaceWriteContext } from "../../domain/workspaces/write-command.js"
+import { PublicError } from "../../lib/public-error.js"
 import {
   getWorkspaceUpgradeRow,
   transitionWorkspaceUpgradeRow,
@@ -185,7 +188,7 @@ export function runReport(
       report: [
         state.status === "canceled"
           ? "The ingestion run was canceled."
-          : `The ingestion run failed: ${state.error ?? "no reason given"}`,
+          : `The ingestion run failed: ${knownFailureText(state.error ?? "")}`,
       ],
     }
   const output = runOutputSchema.safeParse(state.output)
@@ -389,10 +392,10 @@ async function planReingest(input: {
   key: string
 }): Promise<z.infer<typeof plannedSchema>> {
   const workspace = await getWorkspaceById(input.workspaceId)
-  if (!workspace) throw new Error("The Workspace is gone")
+  if (!workspace) throw new PublicError("The Workspace is gone")
   const format = workspace.formatVersion
   if (format !== null && format > CODE_FORMAT)
-    throw new Error(
+    throw new PublicError(
       `The Workspace has format ${format}, which is newer than this ctxpipe version.`,
     )
   const blocked = reingestBlock({ ...workspace, format })
@@ -670,7 +673,7 @@ export function defineWorkspaceUpgradeReingest(
             // Refuse at the start, not halfway: the run has 5 fixed steps
             // and 2 for each repository, and it needs one poll of its turn (2 steps).
             if (planned.repositories.length > maxRepositories)
-              throw new Error(
+              throw new PublicError(
                 `The Workspace has ${planned.repositories.length} source repositories. One re-ingestion run handles at most ${maxRepositories}. Remove some source repositories, then start it again.`,
               )
             const reports: ReingestRepositoryReport[] =
@@ -808,7 +811,7 @@ export function defineWorkspaceUpgradeReingest(
                     spendUsd: 0,
                     spendUnknown: false,
                     report: [
-                      `The repository run failed: ${error instanceof Error ? error.message : String(error)}`,
+                      `The repository run failed: ${recordedFailureReason(error)}`,
                     ],
                   }
                 })
@@ -850,10 +853,13 @@ export function defineWorkspaceUpgradeReingest(
             })
           } catch (error) {
             if (isWorkflowControlSignal(error)) throw error
+            getLogger().error(
+              error instanceof Error ? error : new Error(String(error)),
+              { step: "workspace-upgrade-reingest.failed", upgradeKey: key },
+            )
             return recordFailure("record-error", {
               to: UPGRADE_STATUSES.failed,
-              failureReason:
-                error instanceof Error ? error.message : String(error),
+              failureReason: recordedFailureReason(error),
             })
           }
         },

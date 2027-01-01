@@ -415,15 +415,20 @@ function gitExplorerUpstreamError(error: unknown, step: string) {
 }
 
 function gitExplorerReadFailure(error: unknown, step: string) {
-  if (error instanceof CodesearchCheckoutError) {
-    return {
-      error: error.message,
-      status: (error.status === 404 || error.status === 409
-        ? error.status
-        : 502) as 404 | 409 | 502,
-    }
-  }
   gitExplorerUpstreamError(error, step)
+  if (error instanceof CodesearchCheckoutError) {
+    if (error.status === 404)
+      return {
+        error: "The file or folder is not in this Workspace repository.",
+        status: 404 as const,
+      }
+    if (error.status === 409)
+      return {
+        error:
+          "This Workspace repository is not ready to read. Try again later.",
+        status: 409 as const,
+      }
+  }
   return {
     error: "Could not read this Workspace repository.",
     status: 502 as const,

@@ -1,3 +1,5 @@
+import { GIT_REMOTE_ACCESS_MESSAGES } from "../services/git/clone-tree.js"
+
 /** User-visible copy when codesearch ingest hits a cgroup/OOM kill. */
 export const CODEBASE_DIDNT_FIT_AVAILABLE_MEMORY =
   "Codebase didn't fit available memory"
@@ -59,16 +61,25 @@ export function isCodesearchTaskDeath(error: unknown): boolean {
   return false
 }
 
+/** The texts of a failed index run that ctxpipe wrote for the user. */
+const KNOWN_INDEXING_ERRORS: ReadonlySet<string> = new Set([
+  ...Object.values(GIT_REMOTE_ACCESS_MESSAGES),
+  "Repository not found or access denied",
+  "Repository ingestion canceled",
+])
+
+/**
+ * The text that a repository shows for a failed index run. A known text stays,
+ * and each other error gives `fallback`: its own text is for the log. The
+ * error of a workflow run has only its message, so the text decides.
+ */
 export function userFacingIndexingError(
   error: unknown,
   fallback = "Repository ingestion failed",
 ): string {
   if (isMemoryFitFailure(error)) return CODEBASE_DIDNT_FIT_AVAILABLE_MEMORY
-  if (error instanceof Error && error.message.trim()) {
-    return error.message.trim()
-  }
-  if (typeof error === "string" && error.trim()) return error.trim()
-  return fallback
+  const text = (error instanceof Error ? error.message : String(error)).trim()
+  return KNOWN_INDEXING_ERRORS.has(text) ? text : fallback
 }
 
 export function memoryFitLogFields(error: unknown): {
