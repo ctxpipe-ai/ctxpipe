@@ -333,9 +333,6 @@ clones the repository again while a new base builds.
 - "Internal server error" and "The chat turn failed. Send the message again."
   tell the user that something failed. The cause is in the
   [backend log](#logs), at the time of the request.
-- "Workspace chat is not available now. Try again later." tells the user that a
-  chat cannot start. Look for the step `workspace-chat-setup`. When the text
-  names Agent Vault, look for the step `workspace-chat-agent-vault`.
 - For a chat turn, look for the step `workspace-chat-run-error`. An error of the
   start of the sandbox has its message and its causes. An error of the database
   has the query, the Postgres code and the names of the schema, and no values.
