@@ -5,7 +5,7 @@ import { HTTPException } from "hono/http-exception"
 import { RequestError } from "octokit"
 import { beforeAll, describe, expect, it, vi } from "vitest"
 
-import { getSystemDb } from "../db/client.js"
+import { getSystemDb, initDb } from "../db/client.js"
 import { workspaceChatStreamResponse } from "../domain/conversations/transport.js"
 import { refuseGithubAccess } from "../lib/caller-error.js"
 import {
@@ -70,6 +70,7 @@ const kinds: Record<string, () => unknown> = {
 const app = new OpenAPIHono<AppEnv>()
 
 beforeAll(async () => {
+  initDb(process.env.DATABASE_URL ?? "")
   const { answerError } = await import("./app.js")
   app.onError(answerError)
   app.get("/error-answer/:kind", async (c) => {
