@@ -63,6 +63,7 @@ import type {
   SandboxProvider,
 } from "@tanstack/ai-sandbox"
 
+import { PublicError } from "../../lib/public-error.js"
 import {
   addPoolWait,
   admitPoolTask,
@@ -174,7 +175,7 @@ export function nitroTarget(): NitroTarget {
   const setting = (name: string) => {
     const value = env[name]?.trim()
     if (!value)
-      throw new Error(
+      throw new PublicError(
         `Nitro agent sandboxes are unavailable: ${name} is not set`,
       )
     return value
@@ -183,12 +184,14 @@ export function nitroTarget(): NitroTarget {
   const taskDefinition = setting("AGENT_SANDBOX_TASK_DEFINITION")
   const taskFamily = /:task-definition\/([^:/]+):\d+$/.exec(taskDefinition)?.[1]
   if (!taskFamily)
-    throw new Error(
+    throw new PublicError(
       "AGENT_SANDBOX_TASK_DEFINITION must be the ARN of a task definition with its revision",
     )
   const poolSize = Number(env.AGENT_SANDBOX_POOL_SIZE?.trim() || "1")
   if (!Number.isInteger(poolSize) || poolSize < 0)
-    throw new Error("AGENT_SANDBOX_POOL_SIZE must be a whole number, 0 or more")
+    throw new PublicError(
+      "AGENT_SANDBOX_POOL_SIZE must be a whole number, 0 or more",
+    )
   // Short time limits: a stalled call must not hold back a sweep, whose
   // other steps revoke the vaults of failed sessions.
   const requestHandler = {

@@ -80,7 +80,7 @@ it(
       expect(result).toMatchObject({
         status: "failed",
         report: [
-          "The ingestion run failed: ctxpipe does not know the cause. The log of ctxpipe has the error.",
+          "The ingestion run failed: ctxpipe does not know the cause. The log of ctxpipe has more about it.",
         ],
       })
       const line = events.find((event) => event.includes("ingestion-failed"))

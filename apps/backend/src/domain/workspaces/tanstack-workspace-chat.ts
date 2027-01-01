@@ -31,6 +31,7 @@ import { eq } from "drizzle-orm"
 import { parseEnv } from "../../config/env.js"
 import { getSystemDb } from "../../db/client.js"
 import { organizations } from "../../db/schema/auth.js"
+import { PublicError } from "../../lib/public-error.js"
 import { loadConversationTurns } from "../../models/conversation-messages.js"
 import { saveConversationTurnChanges } from "../../models/conversation-turn-changes.js"
 import { getRepoReadCloneToken } from "../../models/github-installation.js"
@@ -39,7 +40,11 @@ import {
   SandboxInstanceOwnershipConflict,
 } from "../../models/workspace-sandboxes.js"
 import { getLogger, log } from "../../observability/logger.js"
-import { AgentVaultUnavailableError, type RunVault } from "./agent-vault.js"
+import {
+  AgentVaultSettingError,
+  AgentVaultUnavailableError,
+  type RunVault,
+} from "./agent-vault.js"
 import {
   WORKSPACE_CHAT_CLONE_BRANCH_SECRET,
   WORKSPACE_CHAT_CLONE_SHA_SECRET,
@@ -420,7 +425,8 @@ export async function* streamTanstackWorkspaceChat(
     finishWorkspaceChatTurn(turnId, {
       error: error instanceof Error ? error.message : String(error),
     })
-    // The stream response sends the message of a thrown error to the client.
+    // No reader of this stream gets a credential. The text that a client sees
+    // is decided later (`withUserRunErrors`).
     if (error instanceof Error) error.message = maskCredentials(error.message)
     throw error
   } finally {
@@ -441,7 +447,7 @@ async function* streamTanstackWorkspaceChatBody(
   const turn = { ...input, ...resolved, runId: turnId }
   await turn.onUserPersist?.()
   const prepared = await startWorkspaceChat(turn)
-  if (!prepared.ok) throw new Error(prepared.error)
+  if (!prepared.ok) throw new PublicError(prepared.error)
   // The title starts when the run is accepted (its first event). A rejected
   // run must not spend a model call or rename the conversation.
   let titleStarted = false
@@ -1258,6 +1264,24 @@ async function resolveWorkspaceChatOrgSlug(
 }
 
 /**
+ * The answer when the setup of the deployment stops a chat. A text that our
+ * code wrote about a setting stays; the log has each error.
+ */
+function chatSetupFailed(error: unknown) {
+  getLogger().error(error instanceof Error ? error : new Error(String(error)), {
+    step: "workspace-chat-setup",
+  })
+  return {
+    ok: false as const,
+    status: 503 as const,
+    error:
+      error instanceof PublicError
+        ? error.message
+        : "Workspace chat is not available now. Try again later.",
+  }
+}
+
+/**
  * `cloneLabel` names this call's GitHub token: in a Docker run's vault, or a
  * local run's clone token (`release` ends it; the sweep ends what a crash
  * left). Without it the sandbox gets no credential: it is only attached to.
@@ -1278,11 +1302,7 @@ async function buildWorkspaceChatSandbox(
   try {
     selectedProvider = await discoverSandboxProvider()
   } catch (error) {
-    return {
-      ok: false as const,
-      status: 503 as const,
-      error: error instanceof Error ? error.message : String(error),
-    }
+    return chatSetupFailed(error)
   }
   const contract = workspaceChatOpenCodeContract(process.env)
   if (!contract.ok) {
@@ -1316,11 +1336,7 @@ async function buildWorkspaceChatSandbox(
   try {
     callbackHost = await sandboxCallbackHost()
   } catch (error) {
-    return {
-      ok: false as const,
-      status: 503 as const,
-      error: error instanceof Error ? error.message : String(error),
-    }
+    return chatSetupFailed(error)
   }
   // A hosted sandbox (nitro) reaches only the hosts of its vault's rules
   // (ADR-049 amendment): GitHub needs a connection that mints the token.
@@ -1421,7 +1437,10 @@ async function buildWorkspaceChatSandbox(
       return {
         ok: false as const,
         status: 503 as const,
-        error: `Workspace chat is unavailable: ${error.message}`,
+        error:
+          error instanceof AgentVaultSettingError
+            ? `Workspace chat is unavailable: ${error.message}`
+            : "Workspace chat is unavailable: Agent Vault did not answer, or it refused the backend.",
       }
     }
   }

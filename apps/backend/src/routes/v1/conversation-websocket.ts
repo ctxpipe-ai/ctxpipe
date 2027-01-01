@@ -23,12 +23,13 @@ import {
   conversationHasStoredTurns,
   streamTanstackWorkspaceChat,
 } from "../../domain/workspaces/tanstack-workspace-chat.js"
-import { workspaceChatRunError } from "../../domain/workspaces/workspace-chat-agui.js"
+import { withUserRunErrors } from "../../domain/workspaces/workspace-chat-agui.js"
 import { workspaceChatPersistence } from "../../domain/workspaces/workspace-chat-persistence.js"
 import {
   persistWorkspaceChatUserTurnListed,
   resolveWorkspaceChatSendRuntime,
 } from "../../domain/workspaces/workspace-chat-send-runtime.js"
+import { PublicError } from "../../lib/public-error.js"
 import { discardUnstartedConversation } from "../../models/conversations.js"
 import {
   createLogger,
@@ -188,18 +189,21 @@ export const conversationWebSocketHandlers = {
         conversationId: ws.data.conversationId,
       },
       (ctx) =>
-        streamWorkspaceChatSocketTurn({
-          conversationId: ws.data.conversationId,
-          orgId: ws.data.orgId,
-          orgSlug: ws.data.orgSlug,
-          userId: ws.data.userId,
-          messages: ctx.messages,
-          threadId: ctx.threadId,
-          runId: ctx.runId,
-          forwardedProps: ctx.forwardedProps,
-          signal: ctx.signal,
-          sessionId: ws.data.sessionId,
-        }),
+        withUserRunErrors(
+          streamWorkspaceChatSocketTurn({
+            conversationId: ws.data.conversationId,
+            orgId: ws.data.orgId,
+            orgSlug: ws.data.orgSlug,
+            userId: ws.data.userId,
+            messages: ctx.messages,
+            threadId: ctx.threadId,
+            runId: ctx.runId,
+            forwardedProps: ctx.forwardedProps,
+            signal: ctx.signal,
+            sessionId: ws.data.sessionId,
+          }),
+          { conversationId: ws.data.conversationId, signal: ctx.signal },
+        ),
       { endLostRun: (runId) => endLostRun(ws.data, runId) },
     )
   },
@@ -292,8 +296,7 @@ async function* streamWorkspaceChatSocketTurn(input: {
   // A socket stays open after a sign-out, a ban or a removal from the
   // organization, so each turn checks the user again.
   if (!(await socketUserMayAct(input))) {
-    yield workspaceChatRunError("unauthorized")
-    return
+    throw new PublicError("unauthorized")
   }
   // toWebSocketStream already validated the official run. Reconstruct the
   // same AG-UI body (tools/context/state are required arrays/objects) so the
@@ -315,14 +318,10 @@ async function* streamWorkspaceChatSocketTurn(input: {
       step: "workspace-chat-ws-parse",
       message: error instanceof Error ? error.message : String(error),
     })
-    yield workspaceChatRunError(
-      chatRequestErrorMessage(error, "Invalid AG-UI frame"),
-    )
-    return
+    throw new PublicError(chatRequestErrorMessage(error, "Invalid AG-UI frame"))
   }
   if (!parsed.prompt || !parsed.workspaceId.trim()) {
-    yield workspaceChatRunError("workspace_required")
-    return
+    throw new PublicError("workspace_required")
   }
   const stream = streamTanstackWorkspaceChat({
     conversationId: input.conversationId,

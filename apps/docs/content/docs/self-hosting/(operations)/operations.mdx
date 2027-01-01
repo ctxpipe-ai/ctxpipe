@@ -328,6 +328,23 @@ clones the repository again while a new base builds.
 - Check the backend and worker logs for refused ECS calls. A service control
   policy of your organization can refuse `ecs:RunTask`.
 
+### An answer has only a general error text
+
+- "Internal server error" and "The chat turn failed. Send the message again."
+  tell the user that something failed. The cause is in the
+  [backend log](#logs), at the time of the request.
+- "Workspace chat is not available now. Try again later." tells the user that a
+  chat cannot start. Look for the step `workspace-chat-setup`. When the text
+  names Agent Vault, look for the step `workspace-chat-agent-vault`.
+- For a chat turn, look for the step `workspace-chat-run-error`. An error of the
+  start of the sandbox has its message and its causes. An error of the database
+  has the query, the Postgres code and the names of the schema, and no values.
+- An error that the chat engine reports during the turn, for example an error
+  of the model provider, has its message. When the engine gives them, the line
+  also has the code, the error type and the request id (`providerRequestId`).
+  The line has no cause and no stack. Give the request id to the model provider
+  when you ask about the error.
+
 ### App loads but sign-in fails
 
 - Confirm `AUTH_BASE_URL` matches the browser origin.

@@ -343,7 +343,7 @@ it(
             .poll(async () => (await row())?.status, { timeout: 60_000 })
             .toBe("failed")
           expect((await row())?.failureReason).toBe(
-            "GitHub refused the upgrade pull request. ctxpipe does not know the cause. The log of ctxpipe has the error.",
+            "GitHub refused the upgrade pull request. ctxpipe does not know the cause. The log of ctxpipe has more about it.",
           )
         } finally {
           await worker.stop()

@@ -8,6 +8,7 @@ import {
   getWorkspaceBySlug,
   listLinkedRepositories,
 } from "../../models/workspaces.js"
+import { refuseGithubAccess } from "./refuse-github-access.js"
 import {
   ErrorResponseSchema,
   WorkspaceSlugParamsSchema,
@@ -139,7 +140,7 @@ export const workspaceLinkedRoutes = new OpenAPIHono<AppEnv>()
     } catch (error) {
       if (error instanceof SourceChangeError)
         return c.json({ error: error.message }, error.status)
-      throw error
+      return refuseGithubAccess(error)
     }
   })
 

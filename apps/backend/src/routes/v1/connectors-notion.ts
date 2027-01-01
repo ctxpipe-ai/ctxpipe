@@ -2,6 +2,7 @@ import { createHmac, timingSafeEqual } from "node:crypto"
 
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi"
 import { and, eq } from "drizzle-orm"
+import { createError } from "evlog"
 
 import type { AppEnv } from "../../app/env.js"
 import { directWriteRoute } from "../../auth/write-grant.js"
@@ -41,11 +42,13 @@ import { getPullRequestHeadBranch } from "../../services/github/installation-wri
 import {
   exchangeNotionOAuthCode,
   getNotionOAuthAuthorizeUrl,
+  isNotionAuthFailure,
   refreshNotionOAuthToken,
   searchNotionResources,
 } from "../../services/notion/client.js"
 import { loadNotionScopeFromRepo } from "../../services/notion/config-from-repo.js"
 import { notionResourcesEqual } from "../../services/notion/config-yaml.js"
+import { refuseGithubAccess } from "./refuse-github-access.js"
 
 const ErrorResponseSchema = z
   .object({
@@ -738,7 +741,7 @@ async function loadNotionResourcesFromGit(input: {
       repositoryName: binding.repositoryName,
       githubConnectionId: binding.githubConnectionId,
       pullUrl: binding.pendingConfigPullUrl,
-    })
+    }).catch(refuseGithubAccess)
   }
   if (!branch && input.fallbackToTargetBranch) branch = binding.branch
   if (!branch) return []
@@ -751,7 +754,7 @@ async function loadNotionResourcesFromGit(input: {
         repositoryName: binding.repositoryName,
         githubConnectionId: binding.githubConnectionId,
         branch,
-      })
+      }).catch(refuseGithubAccess)
     )?.resources ?? []
   )
 }
@@ -1135,6 +1138,14 @@ export const notionConnectorRoutes = notionOAuthStartRoutes
             },
           }),
         ),
+    }).catch((error: unknown) => {
+      if (!isNotionAuthFailure(error)) throw error
+      throw createError({
+        message:
+          "Notion refused the connection. Reconnect Notion, then try again.",
+        status: 401,
+        cause: error instanceof Error ? error : undefined,
+      })
     })
     return c.json(
       {

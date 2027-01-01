@@ -194,7 +194,7 @@ export function knownFailureText(text: string): string {
   const lower = text.toLowerCase()
   return (
     RULES.find((r) => r.match.test(lower))?.text ??
-    "ctxpipe does not know the cause. The log of ctxpipe has the error."
+    "ctxpipe does not know the cause. The log of ctxpipe has more about it."
   )
 }
 

@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import { parseEnv } from "../../config/env.js"
 import {
   type AgentVaultAccess,
+  AgentVaultSettingError,
   AgentVaultUnavailableError,
   agentVaultAccess,
   openRunVault,
@@ -12,6 +13,7 @@ import {
   RunVaultRuleRefusedError,
   setRunVaultRules,
 } from "./agent-vault.js"
+import { openDockerRunVault } from "./docker-run-vault.js"
 import { ingestCredentialRules } from "./ingest-sandbox-egress.js"
 import {
   bearerUrlRule,
@@ -673,4 +675,29 @@ describe("a run vault that Agent Vault lost", () => {
     await expect(refused).rejects.toThrow()
     await expect(refused).rejects.not.toBeInstanceOf(RunVaultLostError)
   })
+})
+
+it("names the setting of Agent Vault that is missing", async () => {
+  vi.stubEnv("AGENT_VAULT_ADDR", "")
+  try {
+    await expect(
+      openDockerRunVault({
+        orgId: "org_test",
+        conversationId: "conv_test",
+        label: "clone:test",
+        revision: {
+          workspaceId: "ws_test",
+          remote: { url: "https://github.com/acme/docs", connectionId: null },
+          sha: "a".repeat(40),
+          generation: 1,
+          defaultBranch: "main",
+          access: "read",
+        },
+      }),
+    ).rejects.toThrow(AgentVaultSettingError)
+  } finally {
+    vi.unstubAllEnvs()
+  }
+  const access = agentVaultAccess({ AGENT_VAULT_ADDR: "http://vault.test" })
+  await expect(access?.ownerPassword()).rejects.toThrow(AgentVaultSettingError)
 })
