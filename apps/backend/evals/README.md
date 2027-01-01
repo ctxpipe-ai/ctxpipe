@@ -10,6 +10,8 @@ When a pull request changes a model of the product, the tier or the effort of a 
 - **Models:** `src/retrieval/services/modelTierSpecs.ts`, `src/retrieval/embeddings/textEmbeddings.ts`, `src/retrieval/jev/decision-model.ts`, `packages/aws-cdk/src/internal/knowledge-plane-settings.ts`, and the tiers in `src/domain/ingestion/ingestion-plan.ts`.
 - **Ingestion prompts:** a `SKILL.md`, a schema or a [version marker](../ingest-skills/versions/README.md) in `ingest-skills/`, and the prompts in `src/domain/ingestion/ingest-opencode.ts` and `src/domain/ingestion/ingest-shard-ops.ts`.
 
+A change of one of these files always has the line: when it changes no model, tier, effort or prompt, write `no effect` and say why.
+
 Write the line in one of these forms. The text after the comma is necessary.
 
 ```text
