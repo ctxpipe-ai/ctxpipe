@@ -63,6 +63,14 @@ const backend = [
   "licenses",
 ]
 
+const codesearch = [
+  ...workspace,
+  "shared",
+  "apps/codesearch/package.json",
+  "apps/codesearch/tsconfig.json",
+  "apps/codesearch/src",
+]
+
 export const images = [
   {
     image: "backend",
@@ -107,11 +115,7 @@ export const images = [
     dockerfile: "apps/codesearch/Dockerfile",
     packages: ["@ctxpipe/codesearch"],
     inputs: [
-      ...workspace,
-      "shared",
-      "apps/codesearch/package.json",
-      "apps/codesearch/tsconfig.json",
-      "apps/codesearch/src",
+      ...codesearch,
       "apps/codesearch/scripts",
       "apps/codesearch/start.sh",
       "apps/codesearch/release-assets.txt",
@@ -122,6 +126,15 @@ export const images = [
       "packages/checkout-sandbox/rust-toolchain.toml",
       "packages/checkout-sandbox/src",
     ],
+  },
+  // The small image of an index run with no SCIP language (ADR-081). Hosted
+  // runs it (factory machines/hosted, CTX-2598).
+  {
+    image: "codesearch-zoekt-runner",
+    dockerfile: "apps/codesearch/Dockerfile",
+    target: "zoekt-runner",
+    packages: ["@ctxpipe/codesearch"],
+    inputs: codesearch,
   },
   // Workspace chat sandboxes.
   {
