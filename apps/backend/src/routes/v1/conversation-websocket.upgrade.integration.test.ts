@@ -132,6 +132,19 @@ async function turnError(data: ConversationWebSocketData): Promise<string> {
   })
 }
 
+it("gives the general text when a database read of a turn fails", async () => {
+  if (!seed) throw new Error("seedOrg did not run")
+  const { data } = await upgrade({
+    cookie: seed.cookie,
+    origin: env.AUTH_BASE_URL,
+  })
+  if (!data) throw new Error("the socket did not open")
+  // Postgres refuses a text with a NUL character.
+  expect(await turnError({ ...data, sessionId: "sess\0" })).toBe(
+    "The chat turn failed. Send the message again.",
+  )
+})
+
 it("refuses each turn of an open socket after a ban, a removal or the end of the session", async () => {
   if (!seed) throw new Error("seedOrg did not run")
   const { data } = await upgrade({

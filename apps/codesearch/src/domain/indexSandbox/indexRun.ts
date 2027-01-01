@@ -75,6 +75,8 @@ export type IndexSandboxTarget = {
   ecs: ECSClient
   cluster: string
   taskDefinition: string
+  /** The small image, for a checkout with no SCIP language, if there is one. */
+  zoektTaskDefinition?: string
   capacityProvider: string
   subnets: string[]
   securityGroups: string[]

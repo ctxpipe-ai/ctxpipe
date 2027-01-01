@@ -1,6 +1,8 @@
 import { isIP } from "node:net"
 import { networkInterfaces } from "node:os"
 
+import { PublicError } from "../../lib/public-error.js"
+
 /**
  * The checked value of `SANDBOX_CALLBACK_HOST`: a bare host name or IP
  * address, with no scheme, port, path, or credentials. The chat callback and
@@ -15,14 +17,18 @@ export function parseSandboxCallbackHost(raw: string): string {
     (raw.includes(":") && ipVersion !== 6) ||
     (raw !== unwrapped && ipVersion !== 6)
   ) {
-    throw new Error("SANDBOX_CALLBACK_HOST must be a hostname or IP address")
+    throw new PublicError(
+      "SANDBOX_CALLBACK_HOST must be a hostname or IP address",
+    )
   }
   const candidate = ipVersion === 6 ? `[${unwrapped}]` : raw
   let parsed: URL
   try {
     parsed = new URL(`http://${candidate}`)
   } catch {
-    throw new Error("SANDBOX_CALLBACK_HOST must be a hostname or IP address")
+    throw new PublicError(
+      "SANDBOX_CALLBACK_HOST must be a hostname or IP address",
+    )
   }
   if (
     !parsed.hostname ||
@@ -33,7 +39,9 @@ export function parseSandboxCallbackHost(raw: string): string {
     parsed.search ||
     parsed.hash
   ) {
-    throw new Error("SANDBOX_CALLBACK_HOST must be a hostname or IP address")
+    throw new PublicError(
+      "SANDBOX_CALLBACK_HOST must be a hostname or IP address",
+    )
   }
   return parsed.host
 }

@@ -847,9 +847,17 @@ it(
         expect(backfills.map((run) => run.input)).toEqual([
           { orgId: f.org.id, workspaceId: f.workspaceId, gitUrl: SOURCE_URL },
         ])
-        // The backfill exists only after the row it reads.
+        // The backfill exists only after the row it reads. The process sets the
+        // time of the row, and the database sets the time of the run. These
+        // two clocks can differ, so compare with the end of the step that
+        // wrote the row: the database sets that time too.
+        const projected = (await hydrateSteps(f)).find(
+          (step) =>
+            step.stepName === "project-workspace-sources" &&
+            step.status === "completed",
+        )
         expect(backfills[0]?.createdAt.getTime()).toBeGreaterThanOrEqual(
-          rows[0]?.createdAt.getTime() ?? Number.POSITIVE_INFINITY,
+          projected?.finishedAt?.getTime() ?? Number.POSITIVE_INFINITY,
         )
       } finally {
         for (const run of backfills)

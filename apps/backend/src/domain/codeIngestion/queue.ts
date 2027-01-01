@@ -91,7 +91,6 @@ export async function resolveRepositoryRef(input: {
     log.error(err)
     throw createError({
       message: `resolve-ref failed to fetch`,
-      why: err.message,
       cause: err,
     })
   }
@@ -110,10 +109,9 @@ export async function resolveRepositoryRef(input: {
     )
   }
   if (!res.ok) {
+    log.set({ resolveRefAnswer: (await res.text()).slice(0, 2_000) })
     throw createError({
       message: `resolve-ref failed with status ${res.status}`,
-      status: res.status,
-      why: await res.text(),
     })
   }
   return resolvedRefSchema.parse(await res.json())

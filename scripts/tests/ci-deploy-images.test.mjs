@@ -258,6 +258,7 @@ test("a change to the lockfile or the chat sandbox files builds the images that 
     "worker",
     "ui",
     "codesearch",
+    "codesearch-zoekt-runner",
     "docs",
   ])
   const proxy = repository({
@@ -356,13 +357,14 @@ function workspace(codesearchIntegrity) {
 
 test("a lockfile change builds only the images whose pruned lockfile changed", async () => {
   // Only codesearch's dependency changed in the lockfile: turbo prune finds it.
+  // Its two images build.
   const { dir, base } = repository(
     { "pnpm-lock.yaml": workspace("BBBB")["pnpm-lock.yaml"] },
     { baseChanges: workspace("AAAA") },
   )
   server.use(...github({ base }))
   const result = await plan(dir)
-  assert.deepEqual(built(result), ["codesearch"])
+  assert.deepEqual(built(result), ["codesearch", "codesearch-zoekt-runner"])
   assert.equal(
     result.reasons.codesearch,
     `pnpm-lock.yaml changed since ${base.slice(0, 7)}`,
@@ -386,6 +388,7 @@ test("without a working turbo, a lockfile change builds every image that install
       "worker",
       "ui",
       "codesearch",
+      "codesearch-zoekt-runner",
       "docs",
     ])
   } finally {
@@ -530,6 +533,7 @@ test("an image without exactly one valid digest notice in the base run builds", 
   const result = await plan(dir)
   assert.deepEqual(built(result), ["backend", "worker", "ui", "codesearch"])
   assert.deepEqual(Object.keys(result.reuse), [
+    "codesearch-zoekt-runner",
     "chat-sandbox",
     "chat-sandbox-nitro",
     "cost-telemetry",
