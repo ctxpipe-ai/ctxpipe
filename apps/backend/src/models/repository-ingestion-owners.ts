@@ -19,7 +19,7 @@ export async function projectRepositoryIngestionOwners(
   const owners = await db.execute<{
     repositoryId: string
     status: string
-    error: { message?: string } | null
+    error: { name?: string; message?: string } | null
     finishedAt: string | null
   }>(sql`
     select request.repository_id as "repositoryId", owner.status, owner.error, owner.finished_at::text as "finishedAt"
@@ -66,7 +66,7 @@ export async function projectRepositoryIngestionOwners(
       ...repository,
       indexingStatus: "failed",
       indexingError: userFacingIndexingError(
-        owner.error?.message ??
+        owner.error ??
           (owner.status === "canceled"
             ? INGESTION_CANCELED_MESSAGE
             : "Repository ingestion failed"),

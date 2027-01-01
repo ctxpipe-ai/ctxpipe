@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest"
 
 import { GIT_REMOTE_ACCESS_MESSAGES } from "../services/git/clone-tree.js"
 import {
+  PlainGitUrlError,
+  plainGitRefusalReason,
+} from "../services/git/plain-git-remote.js"
+import {
   CODEBASE_DIDNT_FIT_AVAILABLE_MEMORY,
   isCodesearchTaskDeath,
   isMemoryFitFailure,
@@ -75,6 +79,21 @@ describe("userFacingIndexingError", () => {
   ])("keeps a text that ctxpipe wrote for the user: %s", (text) => {
     expect(userFacingIndexingError(new Error(text))).toBe(text)
     expect(userFacingIndexingError(text)).toBe(text)
+  })
+
+  it("keeps the rule that refused a plain git URL, also from the error of a workflow run", () => {
+    const error = new PlainGitUrlError(
+      "port",
+      "A plain git URL must use the default HTTPS port",
+    )
+    for (const failure of [
+      error,
+      new Error(error.message, { cause: error }),
+      { name: error.name, message: error.message },
+    ])
+      expect(userFacingIndexingError(failure)).toBe(
+        plainGitRefusalReason(error),
+      )
   })
 
   it("gives a general text for each other error", () => {

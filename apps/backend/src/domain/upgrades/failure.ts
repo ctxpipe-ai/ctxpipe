@@ -1,3 +1,4 @@
+import { hasErrorName, namedError } from "../../lib/error-name.js"
 import { GIT_REMOTE_ACCESS_MESSAGES } from "../../services/git/clone-tree.js"
 
 /**
@@ -197,25 +198,14 @@ export function knownFailureText(text: string): string {
   )
 }
 
-/** An error, or the error that a workflow run keeps: it has the name of the first error. */
-type FailureError = { name?: string; message?: string; cause?: unknown }
-
 /**
- * The reason that a failed row keeps. The text of a `PublicError` stays, also
- * when a workflow step failed with it: the step gives a new error with the
- * same message and the first error as its cause. Any other error keeps its
- * class, with the text of that class.
+ * The reason that a failed row keeps. The text of a `PublicError` stays. Any
+ * other error keeps its class, with the text of that class.
  */
 export function recordedFailureReason(thrown: unknown): string {
-  const error = (
-    thrown !== null && typeof thrown === "object"
-      ? thrown
-      : { message: String(thrown ?? "") }
-  ) as FailureError
+  const error = namedError(thrown)
   const message = error.message ?? ""
-  return [error.name, (error.cause as FailureError | undefined)?.name].includes(
-    "PublicError",
-  )
+  return hasErrorName(error, "PublicError")
     ? message
     : knownFailureText(message)
 }

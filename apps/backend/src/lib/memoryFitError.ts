@@ -1,5 +1,7 @@
 import { REPOSITORY_GONE_MESSAGE } from "../domain/codeIngestion/repositoryGone.js"
 import { GIT_REMOTE_ACCESS_MESSAGES } from "../services/git/clone-tree.js"
+import { plainGitRefusalReason } from "../services/git/plain-git-remote.js"
+import { hasErrorName, namedError } from "./error-name.js"
 
 /** User-visible copy when codesearch ingest hits a cgroup/OOM kill. */
 export const CODEBASE_DIDNT_FIT_AVAILABLE_MEMORY =
@@ -72,16 +74,20 @@ const KNOWN_INDEXING_ERRORS: ReadonlySet<string> = new Set([
 ])
 
 /**
- * The text that a repository shows for a failed index run. A known text stays,
- * and each other error gives `fallback`: its own text is for the log. The
- * error of a workflow run has only its message, so the text decides.
+ * The text that a repository shows for a failed index run. A known text, and
+ * the rule that refused a plain git URL, stay. Each other error gives
+ * `fallback`: its own text is for the log.
  */
 export function userFacingIndexingError(
-  error: unknown,
+  thrown: unknown,
   fallback = "Repository ingestion failed",
 ): string {
-  if (isMemoryFitFailure(error)) return CODEBASE_DIDNT_FIT_AVAILABLE_MEMORY
-  const text = (error instanceof Error ? error.message : String(error)).trim()
+  const error = namedError(thrown)
+  const text = (error.message ?? "").trim()
+  if (isMemoryFitFailure(thrown) || isMemoryFitFailure(text))
+    return CODEBASE_DIDNT_FIT_AVAILABLE_MEMORY
+  if (hasErrorName(error, "PlainGitUrlError"))
+    return plainGitRefusalReason({ message: text })
   return KNOWN_INDEXING_ERRORS.has(text) ? text : fallback
 }
 
