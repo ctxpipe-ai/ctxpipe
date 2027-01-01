@@ -9,13 +9,14 @@ name: MCP registry
 # The name `io.github.ctxpipe-ai/…` belongs to this GitHub organization. The
 # OIDC token of the job proves it, so the repository holds no key for the
 # registry.
+#
+# The workflow runs on each push to main and looks for the change itself: a
+# `paths` filter reads only the first 300 files of a push.
 
 on:
   push:
     branches:
       - main
-    paths:
-      - server.json
 
 permissions:
   contents: read
@@ -32,11 +33,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Publish server.json
+          fetch-depth: 2
+      - name: Publish server.json when this push changed it
         shell: bash
         env:
           REGISTRY: https://registry.modelcontextprotocol.io
         run: |
+          if git diff --quiet HEAD^ -- server.json; then exit 0; fi
           identity=$(curl -sS --fail-with-body -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
             "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$REGISTRY" | jq -er .value)
           echo "::add-mask::$identity"
