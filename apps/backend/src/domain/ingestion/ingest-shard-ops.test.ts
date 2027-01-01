@@ -275,10 +275,18 @@ describe("a model step at its checkpoint (CTX-1312)", () => {
     await expect(
       stoppedStep({ ops: [{}], more: true, cursor: { at: 2 } }),
     ).resolves.toMatchObject({ inputs: 6 })
+    // A bad cursor does not lose the ops.
+    await expect(
+      stoppedStep({ ops: [{}], cursor: "bad" }),
+    ).resolves.toMatchObject({ inputs: 6 })
   })
 
   it("fails at the time limit with no op and no move of the cursor", async () => {
-    for (const patch of [{ ops: [], cursor: { at: 2 } }, { ops: [] }])
+    for (const patch of [
+      { ops: [], cursor: { at: 2 } },
+      { ops: [], cursor: { at: 2.5 } },
+      { ops: [] },
+    ])
       await expect(stoppedStep(patch)).rejects.toThrow("time limit")
   })
 })

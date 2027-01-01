@@ -735,11 +735,13 @@ function rewritten(before, next) {
  * the plans that the page handled before it ended. A skill whose input is
  * not its plans (a model writes the plan) gives `options.cursorAt`: a
  * function that counts the inputs that are done after the page wrote its
- * files; its argument is true when a size limit ended the page. A skill
- * that writes lists gives `options.cursorAt`, because the
- * parts of a list change the count of the plans. With `options.cursorOf` (the
- * length of the input), `more` is true while the cursor is below it, and a
- * `more` of an earlier script run of the page does not stay (CTX-1312). `options.claimOrder` is
+ * files. A skill that writes lists gives `options.cursorAt`, because the
+ * parts of a list change the count of the plans. The argument of the function
+ * is true when a size limit ended the page. It can also return
+ * `{ at, of, stats }`: then `more` is true while `at` is below `of`
+ * (CTX-1312). With `options.inputOrder`, the plans stay in the order that the
+ * skill gives, so that a page that ends at a size limit wrote the first
+ * inputs. `options.claimOrder` is
  * described at the order of the plans. `options.more` says that inputs wait
  * for a next page. patch.json holds `more` and `stats` for the host. Prints
  * and returns { ops, skipped, more }.
@@ -761,10 +763,11 @@ export function writeStep(step, plans, skipped = [], options = {}) {
       })
   }
   // A plan of a list becomes the plans of the file and of its parts.
-  for (const plan of [...byPath.values()].filter((p) => p.list)) {
-    byPath.delete(plan.path)
-    for (const next of listPlans(step, plan)) byPath.set(next.path, next)
-  }
+  const expanded = [...byPath.values()].flatMap((plan) =>
+    plan.list ? listPlans(step, plan) : [plan],
+  )
+  byPath.clear()
+  for (const plan of expanded) byPath.set(plan.path, plan)
   // The size of an op in patch.json. patch.json has an indent of 2, so an
   // op is 4 spaces deeper than in the JSON of the op alone: 4 bytes for each
   // of its at most 6 lines, and 2 bytes for the comma and the newline.
@@ -820,10 +823,9 @@ export function writeStep(step, plans, skipped = [], options = {}) {
     }
     sorted.push(plan)
   }
-  for (const plan of [...byPath.values()].sort((a, b) =>
-    a.path < b.path ? -1 : 1,
-  ))
-    place(plan)
+  const order = [...byPath.values()]
+  if (!options.inputOrder) order.sort((a, b) => (a.path < b.path ? -1 : 1))
+  for (const plan of order) place(plan)
   if (process.argv.includes("--count")) {
     process.stdout.write(`${JSON.stringify({ count: sorted.length })}\n`)
     return { ops: [], skipped, more: false }
@@ -856,13 +858,13 @@ export function writeStep(step, plans, skipped = [], options = {}) {
     ensureParent(file)
     writeFileSync(file, text)
   }
-  if (options.cursorAt) at = options.cursorAt(more)
-  if (options.cursorOf !== undefined) more ||= at < options.cursorOf
+  const end = options.cursorAt ? options.cursorAt(more) : at
+  const cursor = typeof end === "number" ? { at: end } : end
+  if (cursor.of !== undefined) more = cursor.at < cursor.of
   const ops = writePatch(step, {
     more,
-    finalMore: options.cursorOf !== undefined,
-    stats: options.stats,
-    cursor: { at },
+    stats: cursor.stats ?? options.stats,
+    cursor,
   }).map(({ op, path }) => ({ op, path }))
   const result = { ops, skipped, more }
   process.stdout.write(`${JSON.stringify(result)}\n`)

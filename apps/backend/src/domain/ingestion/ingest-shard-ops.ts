@@ -34,7 +34,7 @@ import type {
   IngestStepUsage,
 } from "./ingest-shard-runtime.js"
 import { logIngestEvent } from "./ingest-telemetry.js"
-import { MAX_PATCH_JSON_BYTES } from "./patch-validator.js"
+import { MAX_PATCH_JSON_BYTES, PageCursorSchema } from "./patch-validator.js"
 import {
   INGEST_CONTEXT_ROOT,
   INGEST_OUT_ROOT,
@@ -727,8 +727,7 @@ export async function runIngestShardStep(
         patch.exitCode,
         `Ingest step ${step.name}: patch.json is not a regular file of at most ${MAX_PATCH_JSON_BYTES} bytes with a list of ops`,
       )
-    const moved =
-      step.cursor !== undefined && (page.cursor?.at ?? 0) > step.cursor.at
+    const moved = step.cursor !== undefined && page.cursorAt > step.cursor.at
     logIngestEvent("info", "ingestion-v2.step-checkpoint", {
       ingestStep: step.name,
       workspaceId: step.workspaceId,
@@ -752,18 +751,27 @@ function readAgentFileScript(path: string, maxBytes: number): string {
   return `test -f ${path} && ! test -L ${path} && head -c ${maxBytes + 1} ${path}`
 }
 
-/** The ops and the cursor of a patch.json; undefined when it is too large or not valid. */
+/**
+ * The ops and the cursor of a patch.json; undefined when it is too large or
+ * not valid. A bad cursor is 0, and the ops stay.
+ */
 function patchPage(
   text: string,
-): { ops: unknown[]; cursor?: { at: number } } | undefined {
+): { ops: unknown[]; cursorAt: number } | undefined {
   if (Buffer.byteLength(text) > MAX_PATCH_JSON_BYTES) return undefined
   try {
-    return z
+    const patch = z
       .object({
         ops: z.array(z.unknown()).default([]),
-        cursor: z.object({ at: z.number() }).optional(),
+        cursor: z.unknown().optional(),
       })
       .safeParse(JSON.parse(text)).data
+    return (
+      patch && {
+        ops: patch.ops,
+        cursorAt: PageCursorSchema.safeParse(patch.cursor).data?.at ?? 0,
+      }
+    )
   } catch {
     // The error of JSON.parse holds a part of the text.
     return undefined
