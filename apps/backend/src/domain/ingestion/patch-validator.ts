@@ -242,7 +242,7 @@ const PatchJsonSchema = z.object({
 })
 
 /** The `cursor` of `patch.json` (CTX-1487); it can be absent. */
-const PageCursorSchema = z
+export const PageCursorSchema = z
   .object({ at: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER) })
   .optional()
 
