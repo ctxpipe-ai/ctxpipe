@@ -298,7 +298,8 @@ export function defineWorkspaceUpgradeReingestRepository(
             if (state.done && state.status === "failed")
               logReingestFailure(
                 "ingestion-failed",
-                new Error(state.error?.message),
+                // The run keeps the name and the message of its error.
+                Object.assign(new Error(), state.error),
                 { ingestionRunId: runId },
               )
             if (state.done)
@@ -378,10 +379,17 @@ function logReingestFailure(
   error: unknown,
   fields: Record<string, string> = {},
 ) {
+  // An error of a workflow run has its class only as its name. A name can
+  // hold other text, so only the plain name of a class goes to the log.
+  const [errorClass] =
+    /^[A-Z][A-Za-z]{0,60}Error$/.exec(
+      error instanceof Error ? error.name : "",
+    ) ?? []
   getLogger().error("workspace-upgrade-reingest", {
     step: `workspace-upgrade-reingest.${step}`,
     reason: recordedFailureReason(error),
     ...ingestErrorFields(error),
+    ...(errorClass ? { errorClass } : {}),
     ...fields,
   })
 }
