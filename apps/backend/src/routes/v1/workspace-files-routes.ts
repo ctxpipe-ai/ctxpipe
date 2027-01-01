@@ -414,7 +414,8 @@ function gitExplorerUpstreamError(error: unknown, step: string) {
   })
 }
 
-function gitExplorerReadFailure(error: unknown, step: string) {
+/** The answer for a failed read of the file explorer. The log has the error. */
+export function gitExplorerReadFailure(error: unknown, step: string) {
   gitExplorerUpstreamError(error, step)
   if (error instanceof CodesearchCheckoutError) {
     if (error.status === 404)

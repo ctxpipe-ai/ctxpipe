@@ -1267,7 +1267,7 @@ async function resolveWorkspaceChatOrgSlug(
  * The answer when the setup of the deployment stops a chat. A text that our
  * code wrote about a setting stays; the log has each error.
  */
-function chatSetupFailed(error: unknown) {
+export function chatSetupFailed(error: unknown) {
   getLogger().error(error instanceof Error ? error : new Error(String(error)), {
     step: "workspace-chat-setup",
   })
