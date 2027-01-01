@@ -299,7 +299,9 @@ export function defineWorkspaceUpgradeReingestRepository(
               logReingestFailure(
                 "ingestion-failed",
                 // The run keeps the name and the message of its error.
-                Object.assign(new Error(), state.error),
+                Object.assign(new Error(state.error?.message), {
+                  name: state.error?.name,
+                }),
                 { ingestionRunId: runId },
               )
             if (state.done)
