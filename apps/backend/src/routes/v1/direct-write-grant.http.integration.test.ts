@@ -24,6 +24,7 @@ import {
   contextStorage,
   withTestRequestLogger,
 } from "../../test/hono-test-logger.js"
+import { addOAuthConsent } from "../../test/oauth-consent.js"
 import { registerOpenapiRoutes } from "../openapi.js"
 import { registerV1Routes } from "./index.js"
 
@@ -220,6 +221,11 @@ describe("Direct-write REST routes need a session or the ctxpipe:write scope (Po
       createdAt: new Date(),
       updatedAt: new Date(),
       userId: s.userId,
+    })
+    await addOAuthConsent({
+      userId: s.userId,
+      clientId,
+      referenceId: s.orgId,
     })
     await db.insert(oauthAccessTokens).values({
       id: generateObjectId("oat"),
