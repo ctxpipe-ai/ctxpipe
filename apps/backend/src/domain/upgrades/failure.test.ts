@@ -211,6 +211,10 @@ describe("recordedFailureReason", () => {
     expect(
       recordedFailureReason(new Error(error.message, { cause: error })),
     ).toBe("The Workspace is gone")
+    // A workflow run keeps the name and the message of the first error.
+    expect(
+      recordedFailureReason({ name: "PublicError", message: error.message }),
+    ).toBe("The Workspace is gone")
   })
 
   it("keeps the text about a repository that refuses the access", () => {

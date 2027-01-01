@@ -3,6 +3,7 @@ import { z } from "zod"
 
 import { abortAfter } from "../../lib/abortAfter.js"
 import { oneShotThreadId } from "../../lib/oneShotThreadId.js"
+import { PublicError } from "../../lib/public-error.js"
 import { log } from "../../observability/logger.js"
 import {
   type GitFileChange,
@@ -148,7 +149,7 @@ export async function resolveSemanticConflicts(
             error.message,
           )
         ) {
-          slip = error
+          slip = new Error("The model did not call the structured output tool")
           return undefined
         }
         throw error
@@ -166,7 +167,7 @@ export async function resolveSemanticConflicts(
     // Hydrate skips a Markdown file with markers and tells the user. Nothing
     // reads markers in another file, so that write fails with its cause.
     if (!conflict.path.endsWith(".md"))
-      throw new Error(
+      throw new PublicError(
         `Semantic merge could not merge ${conflict.path}: ${slip?.message} (${MERGE_ATTEMPTS} attempts). Only a Markdown file can keep both versions in conflict markers. Merge this file on the default branch, then send the write again.`,
       )
     return {

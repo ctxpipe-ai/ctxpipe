@@ -408,6 +408,10 @@ async function loadWorkspaceGitExplorer(c: Context<AppEnv>) {
   return { ok: true as const, workspace, input }
 }
 
+/** The answer when the list of the files is not there. */
+const FILES_NOT_AVAILABLE =
+  "The files of this Workspace repository are not available now. Try again later."
+
 /** The answer for a failed read of the file explorer. The log has the error. */
 function gitExplorerReadFailure(
   error: unknown,
@@ -453,7 +457,7 @@ export const workspaceFilesRoutes = new OpenAPIHono<AppEnv>()
       const failure = gitExplorerReadFailure(
         error,
         "workspace.git_explorer.tree",
-        "The files of this Workspace repository are not available now. Try again later.",
+        FILES_NOT_AVAILABLE,
       )
       return c.json({ error: failure.error }, failure.status)
     }
@@ -607,6 +611,7 @@ export const workspaceFilesRoutes = new OpenAPIHono<AppEnv>()
       const failure = gitExplorerReadFailure(
         error,
         "workspace.git_explorer.jobs",
+        FILES_NOT_AVAILABLE,
       )
       return c.json({ error: failure.error }, failure.status)
     }

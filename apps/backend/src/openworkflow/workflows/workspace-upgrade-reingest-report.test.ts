@@ -60,14 +60,16 @@ describe("runReport", () => {
   })
 
   it("gives the kind of a failed run, and not its text", () => {
-    const failed = (error: string) =>
+    const failed = (error: { name?: string; message: string }) =>
       runReport({ done: true, status: "failed", output: null, error }, "ws_a")
         .report
-    expect(failed("429 from the provider: internal-detail")).toEqual([
+    expect(
+      failed({ message: "429 from the provider: internal-detail" }),
+    ).toEqual([
       "The ingestion run failed: The model provider returned an error.",
     ])
-    expect(failed("The ingestion run is gone.")).toEqual([
-      "The ingestion run failed: The ingestion run is gone.",
-    ])
+    expect(
+      failed({ name: "PublicError", message: "The ingestion run is gone." }),
+    ).toEqual(["The ingestion run failed: The ingestion run is gone."])
   })
 })

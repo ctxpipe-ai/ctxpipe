@@ -197,26 +197,27 @@ export function knownFailureText(text: string): string {
   )
 }
 
-/**
- * True for a `PublicError`, also when a workflow step failed with it: the step
- * gives a new error with the same message and the first error as its cause,
- * and a replay keeps only the name of that cause.
- */
-function isPublicError(error: unknown): error is Error {
-  const named = (value: unknown) =>
-    value instanceof Error && value.name === "PublicError"
-  return named(error) || (error instanceof Error && named(error.cause))
-}
+/** An error, or the error that a workflow run keeps: it has the name of the first error. */
+type FailureError = { name?: string; message?: string; cause?: unknown }
 
 /**
- * The reason that a failed row keeps. A text that our code wrote for the user
- * stays. Any other error keeps its class, with the text of that class.
+ * The reason that a failed row keeps. The text of a `PublicError` stays, also
+ * when a workflow step failed with it: the step gives a new error with the
+ * same message and the first error as its cause. Any other error keeps its
+ * class, with the text of that class.
  */
-export function recordedFailureReason(error: unknown): string {
-  if (isPublicError(error)) return error.message
-  return knownFailureText(
-    error instanceof Error ? error.message : String(error),
+export function recordedFailureReason(thrown: unknown): string {
+  const error = (
+    thrown !== null && typeof thrown === "object"
+      ? thrown
+      : { message: String(thrown ?? "") }
+  ) as FailureError
+  const message = error.message ?? ""
+  return [error.name, (error.cause as FailureError | undefined)?.name].includes(
+    "PublicError",
   )
+    ? message
+    : knownFailureText(message)
 }
 
 /**

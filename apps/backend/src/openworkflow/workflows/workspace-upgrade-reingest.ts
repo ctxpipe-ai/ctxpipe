@@ -5,7 +5,6 @@ import type { IngestionV2Input } from "../../domain/ingestion/ingestion-run.js"
 import {
   classifyUpgradeFailure,
   isTemporaryFailure,
-  knownFailureText,
   recordedFailureReason,
 } from "../../domain/upgrades/failure.js"
 import {
@@ -16,7 +15,6 @@ import {
   upgradeJobId,
 } from "../../domain/upgrades/registry.js"
 import {
-  INGESTION_RUN_GONE,
   ingestionRunSpend,
   ingestionRunState,
   isReingestUpgradeKey,
@@ -189,7 +187,7 @@ export function runReport(
       report: [
         state.status === "canceled"
           ? "The ingestion run was canceled."
-          : `The ingestion run failed: ${state.error === INGESTION_RUN_GONE ? state.error : knownFailureText(state.error ?? "")}`,
+          : `The ingestion run failed: ${recordedFailureReason(state.error)}`,
       ],
     }
   const output = runOutputSchema.safeParse(state.output)
@@ -297,10 +295,13 @@ export function defineWorkspaceUpgradeReingestRepository(
             const spendUsd = spend.usd
             const spendUnknown = spend.unknown
             if (state.done && state.status === "failed")
-              getLogger().error(new Error(state.error ?? "no reason given"), {
-                step: "workspace-upgrade-reingest.ingestion-failed",
-                ingestionRunId: runId,
-              })
+              getLogger().error(
+                new Error(state.error?.message ?? "no reason given"),
+                {
+                  step: "workspace-upgrade-reingest.ingestion-failed",
+                  ingestionRunId: runId,
+                },
+              )
             if (state.done)
               return {
                 ...runReport(state, input.workspaceId),

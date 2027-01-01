@@ -43,10 +43,15 @@ const siblingJob = `wjob_sibling_${suffix}`
 const otherJob = `wjob_other_${suffix}`
 const bootstrapJob = `wjob_bootstrap_${suffix}`
 const endedRunJob = `wjob_ended_run_${suffix}`
+const refusedJob = `wjob_refused_${suffix}`
 const liveRunJob = `wjob_live_run_${suffix}`
 
 /** A run of the file edit workflow that owns `jobId`, as OpenWorkflow stores it. */
-async function insertRun(jobId: string, status: string, message?: string) {
+async function insertRun(
+  jobId: string,
+  status: string,
+  error?: { name: string; message: string },
+) {
   const runId = `run_${jobId}`
   await getSystemDb().execute(sql`
     insert into openworkflow.workflow_runs
@@ -54,7 +59,7 @@ async function insertRun(jobId: string, status: string, message?: string) {
     values (
       ${openWorkflowNamespaceId()}, ${runId}, 'workspace-write-ui-file-edit', ${status}, '{}'::jsonb,
       ${JSON.stringify({ orgId: org.id, workspaceId: workspace.id, jobId })}::jsonb,
-      ${message ? JSON.stringify({ message }) : null}::jsonb, 1, now(), now())`)
+      ${error ? JSON.stringify(error) : null}::jsonb, 1, now(), now())`)
   await withOrgDbContext(org.id, (db) =>
     db
       .update(workspaceWriteJobs)
@@ -108,16 +113,20 @@ describe("Files job status route (Postgres)", () => {
       { id: completedJob },
       { id: bootstrapJob, kind: "bootstrap" },
       { id: endedRunJob },
+      { id: refusedJob },
       { id: liveRunJob },
     ])
     await seed(org, sibling, [{ id: siblingJob }])
     await seed(otherOrg, otherWorkspace, [{ id: otherJob }])
     // The same model calls that the write workflows make.
-    await insertRun(
-      endedRunJob,
-      "failed",
-      "stdout maxBuffer length exceeded\n    at node:child_process:1",
-    )
+    await insertRun(endedRunJob, "failed", {
+      name: "Error",
+      message: "stdout maxBuffer length exceeded\n    at node:child_process:1",
+    })
+    await insertRun(refusedJob, "failed", {
+      name: "PublicError",
+      message: "ctxpipe cannot change its upgrade setting.",
+    })
     await insertRun(liveRunJob, "running")
     await withOrgIdContext(org, async () => {
       await persistWriteJobStatus(failedJob, "failed", "superseded")
@@ -127,7 +136,7 @@ describe("Files job status route (Postgres)", () => {
 
   afterAll(async () => {
     await getSystemDb().execute(
-      sql`delete from openworkflow.workflow_runs where id in (${`run_${endedRunJob}`}, ${`run_${liveRunJob}`})`,
+      sql`delete from openworkflow.workflow_runs where id in (${`run_${endedRunJob}`}, ${`run_${refusedJob}`}, ${`run_${liveRunJob}`})`,
     )
     await withOrgDbContext(org.id, (db) =>
       db.delete(workspaces).where(eq(workspaces.orgId, org.id)),
@@ -157,6 +166,17 @@ describe("Files job status route (Postgres)", () => {
     expect(await readJob(org, endedRunJob)).toEqual(expected)
     // The job stays failed on the next read, with the same reason.
     expect(await readJob(org, endedRunJob)).toEqual(expected)
+  })
+
+  it("keeps the reason that our code wrote for the user", async () => {
+    expect(await readJob(org, refusedJob)).toEqual({
+      status: 200,
+      body: {
+        status: "failed",
+        failureReason:
+          "The write stopped before it finished. ctxpipe cannot change its upgrade setting.",
+      },
+    })
   })
 
   it("keeps a queued job whose run still runs", async () => {
