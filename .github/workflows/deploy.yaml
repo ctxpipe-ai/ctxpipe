@@ -428,7 +428,9 @@ jobs:
             # An index run starts an isolated ECS task of this image. With
             # the multi-platform list, each warm start takes about 48 s after
             # the pull. With a single arm64 manifest, a probe took 15 s
-            # (ADR-081, CTX-2598). All hosted machines are arm64.
+            # (ADR-081, CTX-2598). The list is the probable cause, not a proven
+            # one: the start times after the deploy are the test. All hosted
+            # machines are arm64.
             [[ "$image" != codesearch ]] || digest="$("$crane" digest --platform linux/arm64 "ghcr.io/ctxpipe-ai/$image@$digest")"
             copy "$missing" "ghcr.io/ctxpipe-ai/$image@$digest" "$PRODUCTION_ECR/ctxpipe/$image:$GITHUB_SHA"
           done < <(jq -r 'to_entries[] | "\(.key) \(.value)"' <<< "$DIGESTS")
