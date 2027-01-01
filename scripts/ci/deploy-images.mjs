@@ -123,6 +123,21 @@ export const images = [
       "packages/checkout-sandbox/src",
     ],
   },
+  // The small image of an index run with no SCIP language (ADR-081). Hosted
+  // runs it (factory machines/hosted, CTX-2598).
+  {
+    image: "codesearch-zoekt-runner",
+    dockerfile: "apps/codesearch/Dockerfile",
+    target: "zoekt-runner",
+    packages: ["@ctxpipe/codesearch"],
+    inputs: [
+      ...workspace,
+      "shared",
+      "apps/codesearch/package.json",
+      "apps/codesearch/tsconfig.json",
+      "apps/codesearch/src",
+    ],
+  },
   // Workspace chat sandboxes.
   {
     image: "chat-sandbox",

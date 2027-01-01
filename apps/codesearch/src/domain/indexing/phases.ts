@@ -904,8 +904,8 @@ export async function phaseZoekt(
 ): Promise<void> {
   const writeStep = monotonicWriteStep(ctx)
   await writeStep("indexing_search")
-  const target = indexSandboxTarget()
-  if (target) {
+  if (onIndexSandboxPath()) {
+    const target = indexSandboxTarget(await detectLanguages(ctx.clonePath))
     await withPhase("zoekt", () => indexInSandbox(ctx, target, runSandbox))
     return
   }

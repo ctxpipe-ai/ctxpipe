@@ -128,6 +128,30 @@ COPY apps/codesearch/package.json apps/codesearch/package.json
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
     pnpm install --store-dir /pnpm/store --frozen-lockfile --prod --config.confirmModulesPurge=false
 
+# ── Stage 7b: The small image of an index run ───────────────────────────────
+# The runner of an index run of a checkout with no SCIP language, which needs
+# only zoekt-index (ADR-081, decision 2). Each isolated task copies its image,
+# so a small image starts faster. It has no toolchain and no SCIP indexer.
+FROM debian:trixie-20261123-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS zoekt-runner
+COPY --from=bun-runtime /usr/local/bin/bun /usr/local/bin/bun
+COPY --from=go-tools /zoekt-bin/zoekt-index /usr/local/bin/zoekt-index
+WORKDIR /app
+ENV NODE_ENV=production
+COPY --from=deps /app/node_modules ./node_modules
+COPY --from=deps /app/apps/codesearch/node_modules ./apps/codesearch/node_modules
+COPY tsconfig.json ./
+COPY shared ./shared
+COPY apps/codesearch/src ./apps/codesearch/src
+COPY apps/codesearch/package.json ./apps/codesearch/package.json
+COPY apps/codesearch/tsconfig.json ./apps/codesearch/tsconfig.json
+RUN useradd --system --uid 10001 --user-group --no-create-home \
+    --home-dir /nonexistent --shell /usr/sbin/nologin index-runner
+USER 10001
+# The build fails when a program or a module of the runner is missing.
+RUN command -v zoekt-index tar \
+  && bun -e 'await import("/app/apps/codesearch/src/domain/indexSandbox/runner.ts")'
+CMD ["bun", "/app/apps/codesearch/src/domain/indexSandbox/main.ts"]
+
 # ── Stage 8: Production runtime ──────────────────────────────────────────────
 FROM debian:trixie-20261123-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS runtime
 COPY --from=bun-runtime /usr/local/bin/bun /usr/local/bin/bun
