@@ -29,14 +29,15 @@ The PR page shows the preview as a GitHub Deployment in the environment `pr-prev
 
 ### Reach a preview with no person
 
-Cloudflare Access protects every path of `pr-<N>.ctxpipe.dev` except the webhook path. An agent on an agent host passes Access with the WARP client of the host. Send a plain request, with no token and no header, and open the preview in a browser with no extra step:
+Cloudflare Access protects every path of `pr-<N>.ctxpipe.dev` except the webhook path. An agent on an agent host passes Access with the WARP client of the host. Send a plain HTTP request from trusted code, with no token and no header:
 
 ```sh
 curl -fsS https://pr-<N>.ctxpipe.dev/.status
 ```
 
 - If the answer is a Cloudflare Access login page, or a redirect to one, WARP is not connected: `warp-cli status` must say `Connected`. Do not wait for a person's email code.
-- Run only trusted code against the preview: a script from a checkout of `main`, never from the tree of a PR. For example, from `apps/backend` of a `main` checkout: `bun run src/scripts/validateTarget.ts https://pr-<N>.ctxpipe.dev --no-mcp-read`.
+- Run only trusted code against the preview: a script from a checkout of `main`, never from the tree of a PR. For example, from `apps/backend` of a `main` checkout: `env -u CF_ACCESS_CLIENT_ID -u CF_ACCESS_CLIENT_SECRET bun run src/scripts/validateTarget.ts https://pr-<N>.ctxpipe.dev --no-mcp-read`. The script sends these two variables when they are set.
+- A browser that opens a preview runs the code of the pull request, so it never runs under the WARP client of the host ([ADR-061](../../../.ai/memory/decisions/ADR-061-hosted-ctxpipe-on-aws-behind-cloudflare.md), decision 2). Use a host or a sandbox without that client, with an identity that reaches only the previews. If you have none, do not open the preview: do the HTTP checks, and report each browser step as not run, with this reason.
 - Never print the `CF_Authorization` cookie, and never put it in a report, a log, a file in a repository, a commit or a PR.
 
 Only a pull request from ctxpipe-ai/ctxpipe itself into `main` gets a preview. `factory preview up` and the preview workflow refuse a PR from a fork. They refuse it before they build, push or clone anything. The [target guard](run-setup.md#target-guard) admits `https://pr-<N>.ctxpipe.dev` as the mode `preview`.

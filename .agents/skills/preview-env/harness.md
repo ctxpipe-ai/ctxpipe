@@ -40,8 +40,8 @@ Any driver works (Cursor computer use, T3 Code preview tools, Playwright, anothe
 - Click visible labels: `Home`, `Connectors`, `Files`, `Graph`, `Settings`, `Create PR`, `Show PR`, `Try again`, and the sidebar **+** (`aria-label` "Add Workspace").
 - Record only the area's working path. Split recordings if setup sits between flows.
 - Use one desktop viewport unless the prompt names mobile.
-- `preview`: the WARP client of the host signs the browser in. Add no header and no cookie.
-- `aws` without WARP: never add the Access service-token headers in the browser. A header that a route handler adds also goes to each redirect, for example to a provider OAuth page. Instead, send one request with the service token to `BASE_URL`, and write its response headers to a private temporary file (`-D "$(mktemp)"`), never to stdout. Add its `CF_Authorization` cookie to the context for the `BASE_URL` host only, then delete the file. If the response sets no such cookie, use WARP.
+- `preview`: run the browser without the WARP client of the host, as [reach a preview with no person](SKILL.md#reach-a-preview-with-no-person) says.
+- `aws` without WARP: never add the Access service-token headers in the browser. A header that a route handler adds also goes to each redirect, for example to a provider OAuth page. Instead, send one request with the service token to `BASE_URL`, and write its response headers to a private temporary file (`headers=$(mktemp)`, then `-D "$headers"`), never to stdout. Add its `CF_Authorization` cookie to the context for the `BASE_URL` host only, then delete the file. If the response sets no such cookie, use WARP.
 
 ## Flow failure
 
