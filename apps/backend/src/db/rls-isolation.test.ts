@@ -3,6 +3,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { closeDb, getSystemDb, initDb, withOrgDbContext } from "./client.js"
 import { organizations } from "./schema/auth.js"
+// Imported here so that a change of the policy always selects this test.
+import "./schema/org-rls.js"
 import { workspaces } from "./schema/workspaces.js"
 
 const runId = `rls_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
