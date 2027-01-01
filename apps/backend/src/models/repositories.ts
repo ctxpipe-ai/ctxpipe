@@ -788,7 +788,8 @@ export async function markRepositoryIndexingReady(input: {
 export async function markRepositoryIndexingIssues(input: {
   repositoryId: string
   requestId?: string | null
-  error: unknown
+  /** The text for the user (`indexingOutcome`). */
+  error: string
 }) {
   return orgSql(async () => {
     const db = getOrgDb()
@@ -797,7 +798,7 @@ export async function markRepositoryIndexingIssues(input: {
       .set({
         indexReady: sql`${repositories.lastIngestedHash} is not null`,
         indexingStatus: "complete_with_issues",
-        indexingError: sanitizeIndexingError(input.error),
+        indexingError: input.error.slice(0, MAX_INDEXING_ERROR_CHARS),
         indexingFailedAt: null,
         indexingReason: null,
         indexingStep: null,
@@ -819,7 +820,8 @@ export async function markRepositoryIndexingReadyWithIssues(input: {
   repositoryId: string
   requestId?: string | null
   targetHash: string
-  error: unknown
+  /** The text for the user (`indexingOutcome`). */
+  error: string
 }) {
   return orgSql(async () => {
     const db = getOrgDb()
@@ -828,7 +830,7 @@ export async function markRepositoryIndexingReadyWithIssues(input: {
       .set({
         indexReady: true,
         indexingStatus: "complete_with_issues",
-        indexingError: sanitizeIndexingError(input.error),
+        indexingError: input.error.slice(0, MAX_INDEXING_ERROR_CHARS),
         indexingFailedAt: null,
         indexingReason: null,
         indexingStep: null,

@@ -2,6 +2,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { PublicError } from "../../lib/public-error.js"
 import type { GitFileChange } from "./file-change.js"
 import {
   type GitPack,
@@ -213,7 +214,7 @@ export async function markGitConflict(
   conflict: GitMergeConflict,
 ): Promise<string> {
   if (conflict.current === null || conflict.incoming === null)
-    throw new Error(
+    throw new PublicError(
       `Semantic merge could not merge ${conflict.path}: one side deleted the file and the other side changed it. Keep or delete the file on the default branch, then send the write again.`,
     )
   const directory = await mkdtemp(join(tmpdir(), "ctxpipe-merge-file-"))

@@ -408,22 +408,32 @@ async function loadWorkspaceGitExplorer(c: Context<AppEnv>) {
   return { ok: true as const, workspace, input }
 }
 
-function gitExplorerUpstreamError(error: unknown, step: string) {
+/** The answer when the list of the files is not there. */
+const FILES_NOT_AVAILABLE =
+  "The files of this Workspace repository are not available now. Try again later."
+
+/** The answer for a failed read of the file explorer. The log has the error. */
+function gitExplorerReadFailure(
+  error: unknown,
+  step: string,
+  notFound = "The file or folder is not in this Workspace repository.",
+) {
   getLogger().error(error instanceof Error ? error : new Error(String(error)), {
     step,
   })
-}
-
-function gitExplorerReadFailure(error: unknown, step: string) {
   if (error instanceof CodesearchCheckoutError) {
-    return {
-      error: error.message,
-      status: (error.status === 404 || error.status === 409
-        ? error.status
-        : 502) as 404 | 409 | 502,
-    }
+    if (error.status === 404)
+      return {
+        error: notFound,
+        status: 404 as const,
+      }
+    if (error.status === 409)
+      return {
+        error:
+          "This Workspace repository is not ready to read. Try again later.",
+        status: 409 as const,
+      }
   }
-  gitExplorerUpstreamError(error, step)
   return {
     error: "Could not read this Workspace repository.",
     status: 502 as const,
@@ -447,6 +457,7 @@ export const workspaceFilesRoutes = new OpenAPIHono<AppEnv>()
       const failure = gitExplorerReadFailure(
         error,
         "workspace.git_explorer.tree",
+        FILES_NOT_AVAILABLE,
       )
       return c.json({ error: failure.error }, failure.status)
     }
@@ -600,6 +611,7 @@ export const workspaceFilesRoutes = new OpenAPIHono<AppEnv>()
       const failure = gitExplorerReadFailure(
         error,
         "workspace.git_explorer.jobs",
+        FILES_NOT_AVAILABLE,
       )
       return c.json({ error: failure.error }, failure.status)
     }

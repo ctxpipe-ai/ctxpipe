@@ -222,7 +222,7 @@ describe("ingestion v2 publish", () => {
       const result = await handle.result({ timeoutMs: 400_000 })
       const runId = handle.workflowRun.id
       const entry = expectOnlyContextBPublished(result, runId)
-      expect(entry?.refused).toMatch(/did not resolve exactly/)
+      expect(entry?.refused).toBe("The semantic merge failed.")
       expectRefusedRunSpan(runId, ["publish_failed"])
       const bare = join(remotes, contexts[0] ?? "")
       expect(git(bare, "rev-parse", "main")).toBe(sameFile.sha)
