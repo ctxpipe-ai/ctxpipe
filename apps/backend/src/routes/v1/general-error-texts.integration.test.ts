@@ -9,6 +9,8 @@ let files: typeof import("./workspace-files-routes.js")
 let chat: typeof import("../../domain/workspaces/tanstack-workspace-chat.js")
 
 beforeAll(async () => {
+  if (!process.env.DATABASE_URL)
+    throw new Error("DATABASE_URL is required for this integration test")
   files = await import("./workspace-files-routes.js")
   chat = await import("../../domain/workspaces/tanstack-workspace-chat.js")
 })
