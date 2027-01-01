@@ -4,13 +4,7 @@ import { defineChatMiddleware, type ModelMessage } from "@tanstack/ai"
 import type { MessageStore, RunStore } from "@tanstack/ai-persistence"
 import type { LockStore } from "@tanstack/ai/locks"
 
-class ConversationChangedError extends Error {
-  /** Tells the client stream that the message is for the user. */
-  readonly code = "conversation_changed"
-  constructor() {
-    super("Conversation changed during another send; reload before retrying")
-  }
-}
+import { ChatRefusedError } from "./chat-refused-error.js"
 
 /**
  * The ids of the user messages, in order. The browser and the store keep
@@ -156,7 +150,9 @@ export async function holdWorkspaceChatTurn(input: {
     if (history) {
       const sent = questionIds(input.messages)
       if (questionIds(stored).some((id, index) => id !== sent[index]))
-        throw new ConversationChangedError()
+        throw new ChatRefusedError(
+          "Conversation changed during another send; reload before retrying",
+        )
     }
     await runs.createOrResume({
       runId: input.runId,

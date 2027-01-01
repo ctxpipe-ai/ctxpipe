@@ -13,12 +13,12 @@ import {
   listConnectionUsage,
   listWorkspaceSources,
 } from "../../domain/workspace-sources/service.js"
-import { refuseGithubAccess } from "../../lib/caller-error.js"
 import { isIngestionPaused } from "../../models/organization-plan.js"
 import {
   getWorkspaceBySlug,
   type WorkspaceRecord,
 } from "../../models/workspaces.js"
+import { refuseGithubAccess } from "./refuse-github-access.js"
 import {
   batchCreateWorkspaceSourcesRoute,
   createWorkspaceSourceRoute,
@@ -38,14 +38,11 @@ async function applyChange<T>(
   const workspace = await getWorkspaceBySlug(workspaceSlug)
   if (!workspace) return { status: 404 as const, error: "Not found" }
   try {
-    return {
-      status: 200 as const,
-      result: await change(workspace).catch(refuseGithubAccess),
-    }
+    return { status: 200 as const, result: await change(workspace) }
   } catch (error) {
     if (error instanceof SourceChangeError)
       return { status: error.status, error: error.message }
-    throw error
+    return refuseGithubAccess(error)
   }
 }
 

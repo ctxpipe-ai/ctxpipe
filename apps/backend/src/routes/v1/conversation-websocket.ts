@@ -18,15 +18,13 @@ import {
   chatRequestErrorMessage,
   parseConversationChatRequest,
 } from "../../domain/conversations/transport.js"
+import { ChatRefusedError } from "../../domain/workspaces/chat-refused-error.js"
 import { stoppingSandboxWhenDone } from "../../domain/workspaces/conversation-sandbox-lifecycle.js"
 import {
   conversationHasStoredTurns,
   streamTanstackWorkspaceChat,
 } from "../../domain/workspaces/tanstack-workspace-chat.js"
-import {
-  withUserRunErrors,
-  workspaceChatRunError,
-} from "../../domain/workspaces/workspace-chat-agui.js"
+import { withUserRunErrors } from "../../domain/workspaces/workspace-chat-agui.js"
 import { workspaceChatPersistence } from "../../domain/workspaces/workspace-chat-persistence.js"
 import {
   persistWorkspaceChatUserTurnListed,
@@ -298,8 +296,7 @@ async function* streamWorkspaceChatSocketTurn(input: {
   // A socket stays open after a sign-out, a ban or a removal from the
   // organization, so each turn checks the user again.
   if (!(await socketUserMayAct(input))) {
-    yield workspaceChatRunError("unauthorized", "chat_refused")
-    return
+    throw new ChatRefusedError("unauthorized")
   }
   // toWebSocketStream already validated the official run. Reconstruct the
   // same AG-UI body (tools/context/state are required arrays/objects) so the
@@ -321,15 +318,12 @@ async function* streamWorkspaceChatSocketTurn(input: {
       step: "workspace-chat-ws-parse",
       message: error instanceof Error ? error.message : String(error),
     })
-    yield workspaceChatRunError(
+    throw new ChatRefusedError(
       chatRequestErrorMessage(error, "Invalid AG-UI frame"),
-      "chat_refused",
     )
-    return
   }
   if (!parsed.prompt || !parsed.workspaceId.trim()) {
-    yield workspaceChatRunError("workspace_required", "chat_refused")
-    return
+    throw new ChatRefusedError("workspace_required")
   }
   const stream = streamTanstackWorkspaceChat({
     conversationId: input.conversationId,

@@ -105,7 +105,8 @@ function githubErrorHeaders(
   return error.response.headers as Record<string, string | number | undefined>
 }
 
-function isTransientGithubError(error: unknown): boolean {
+/** GitHub limits the calls: a 429, or a 403 that is not a refused access. */
+export function isGithubRateLimitError(error: unknown): boolean {
   const st = (error as { status?: number }).status
   const headers = githubErrorHeaders(error)
   const message = error instanceof Error ? error.message.toLowerCase() : ""
@@ -114,8 +115,16 @@ function isTransientGithubError(error: unknown): boolean {
     (st === 403 &&
       (headers["retry-after"] !== undefined ||
         String(headers["x-ratelimit-remaining"]) === "0" ||
-        message.includes("secondary rate limit") ||
-        message.includes("abuse detection"))) ||
+        message.includes("rate limit") ||
+        message.includes("abuse detection")))
+  )
+}
+
+function isTransientGithubError(error: unknown): boolean {
+  const st = (error as { status?: number }).status
+  const message = error instanceof Error ? error.message.toLowerCase() : ""
+  return (
+    isGithubRateLimitError(error) ||
     (st === 422 && message.includes("not a fast forward")) ||
     (st !== undefined && st >= 500 && st < 600)
   )

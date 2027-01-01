@@ -40,6 +40,7 @@ import {
 } from "../../models/workspace-sandboxes.js"
 import { getLogger, log } from "../../observability/logger.js"
 import { AgentVaultUnavailableError, type RunVault } from "./agent-vault.js"
+import { ChatRefusedError } from "./chat-refused-error.js"
 import {
   WORKSPACE_CHAT_CLONE_BRANCH_SECRET,
   WORKSPACE_CHAT_CLONE_SHA_SECRET,
@@ -115,7 +116,6 @@ import {
 } from "./sandbox-provider.js"
 import { sandboxAgentImage } from "./workspace-base-providers.js"
 import {
-  ChatRefusedError,
   conversationRenameChunk,
   type WorkspaceChatWireFormat,
   withAnswerRequired,
@@ -421,7 +421,8 @@ export async function* streamTanstackWorkspaceChat(
     finishWorkspaceChatTurn(turnId, {
       error: error instanceof Error ? error.message : String(error),
     })
-    // The stream response sends the message of a thrown error to the client.
+    // No reader of this stream gets a credential. The text that a client sees
+    // is decided later (`withUserRunErrors`).
     if (error instanceof Error) error.message = maskCredentials(error.message)
     throw error
   } finally {

@@ -55,7 +55,6 @@ import {
   withDestroyedConversationSandboxes,
 } from "../../domain/workspaces/workspace-sandbox-cleanup.js"
 import { githubRepoFullNameFromWorkspaceUrl } from "../../domain/workspaces/write-status.js"
-import { refuseGithubAccess } from "../../lib/caller-error.js"
 import {
   conversationIdFromIdempotencyKey,
   generateObjectId,
@@ -85,6 +84,7 @@ import {
   readySandboxHandle,
   sandboxAtCapacityResponse,
 } from "./conversation-files-routes.js"
+import { refuseGithubAccess } from "./refuse-github-access.js"
 
 const ErrorResponseSchema = z
   .object({ error: z.string() })

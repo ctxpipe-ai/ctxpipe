@@ -4,7 +4,6 @@ import type { AppEnv } from "../../app/env.js"
 import { hasOrgAdminOrOwnerRole } from "../../auth/withAuth.js"
 import { directWriteRoute } from "../../auth/write-grant.js"
 import { withOrgDbContext } from "../../db/client.js"
-import { refuseGithubAccess } from "../../lib/caller-error.js"
 import { linearOauthAppSavedInConfig } from "../../lib/connection-config.js"
 import { orgHasAnyGithubConnection } from "../../models/github-installation.js"
 import {
@@ -55,6 +54,7 @@ import {
   createLinearOAuthState,
   verifyLinearOAuthState,
 } from "../../services/linear/oauth-state.js"
+import { refuseGithubAccess } from "./refuse-github-access.js"
 
 const ErrorResponseSchema = z.object({ error: z.string() })
 const ConnectionIdQuerySchema = z.object({

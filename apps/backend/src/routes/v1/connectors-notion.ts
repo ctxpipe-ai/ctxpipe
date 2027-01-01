@@ -8,7 +8,6 @@ import type { AppEnv } from "../../app/env.js"
 import { directWriteRoute } from "../../auth/write-grant.js"
 import { getSystemDb, withOrgDbContext } from "../../db/client.js"
 import { members } from "../../db/schema/auth.js"
-import { refuseGithubAccess } from "../../lib/caller-error.js"
 import { decryptConnectionSecret } from "../../lib/connection-secrets.js"
 import {
   notionConnectionHasOauthApp,
@@ -49,6 +48,7 @@ import {
 } from "../../services/notion/client.js"
 import { loadNotionScopeFromRepo } from "../../services/notion/config-from-repo.js"
 import { notionResourcesEqual } from "../../services/notion/config-yaml.js"
+import { refuseGithubAccess } from "./refuse-github-access.js"
 
 const ErrorResponseSchema = z
   .object({

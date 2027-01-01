@@ -1,13 +1,15 @@
 import { OpenAPIHono } from "@hono/zod-openapi"
-import { DrizzleQueryError, sql } from "drizzle-orm"
-import { createError } from "evlog"
+import { sql } from "drizzle-orm"
+import { createError, initLogger } from "evlog"
 import { HTTPException } from "hono/http-exception"
 import { RequestError } from "octokit"
 import { beforeAll, describe, expect, it, vi } from "vitest"
 
 import { getSystemDb, initDb } from "../db/client.js"
 import { workspaceChatStreamResponse } from "../domain/conversations/transport.js"
-import { refuseGithubAccess } from "../lib/caller-error.js"
+import { resolveWorkspaceChatTurnRuntime } from "../domain/workspaces/workspace-chat-turn-runtime.js"
+import { flushEvlog } from "../observability/logger.js"
+import { refuseGithubAccess } from "../routes/v1/refuse-github-access.js"
 import {
   GIT_REMOTE_ACCESS_MESSAGES,
   GitRemoteAccessError,
@@ -19,140 +21,212 @@ vi.hoisted(() => vi.stubEnv("MODEL_PROVIDER_API_KEY", "test-key"))
 
 /** Part of each text that must stay out of the answer. */
 const INTERNAL = "internal-detail"
+const GENERAL = { message: "Internal server error" }
+const DENIED = { message: GIT_REMOTE_ACCESS_MESSAGES.denied }
 
-/** A read that the database refuses. Its error text has the query and the value. */
+/** A read that Postgres refuses. Its error text has the query and the value. */
 const failedRead = () =>
   getSystemDb().execute(sql`select ${INTERNAL}::text::int as n`)
 
-const github = (status: number, text = "") =>
-  Promise.reject(
-    new RequestError(`${INTERNAL} ${text}`, status, {
-      request: { method: "GET", url: "https://api.github.com/x", headers: {} },
-    }),
-  )
+const thrown = (error: unknown) => () => Promise.reject(error)
 
-/** What each route of the test app does. */
-const kinds: Record<string, () => unknown> = {
-  unexpected: () => {
-    throw new TypeError(INTERNAL)
-  },
-  database: failedRead,
-  wrapped: () => {
-    throw new Error(INTERNAL, { cause: new Error(INTERNAL) })
-  },
-  "status of another service": () => github(404),
-  "own error with no status": () => {
-    throw createError({ message: INTERNAL, why: INTERNAL })
-  },
-  "own error for the caller": () => {
-    throw createError({
-      message: "The name is in use",
-      status: 409,
-      why: "Names are unique",
-      fix: "Use another name",
-      cause: new Error(INTERNAL),
-    })
-  },
-  "request that Hono refuses": () => {
-    throw new HTTPException(400, { message: "Malformed JSON in request body" })
-  },
-  "repository with no access": () => {
-    throw new GitRemoteAccessError({ hasCredential: false, stderr: INTERNAL })
-  },
-  "GitHub 401": () => github(401).catch(refuseGithubAccess),
-  "GitHub 403": () => github(403).catch(refuseGithubAccess),
-  "GitHub 404": () => github(404).catch(refuseGithubAccess),
-  "GitHub rate limit": () =>
-    github(403, "API rate limit exceeded").catch(refuseGithubAccess),
-  "GitHub failure": () => github(502).catch(refuseGithubAccess),
-}
+const github = (
+  status: number,
+  { text = "", headers = {} }: { text?: string; headers?: object } = {},
+) =>
+  new RequestError(`${INTERNAL} ${text}`, status, {
+    request: { method: "GET", url: "https://api.github.com/x", headers: {} },
+    response: {
+      status,
+      url: "https://api.github.com/x",
+      headers: headers as Record<string, string>,
+      data: {},
+    },
+  })
 
-const app = new OpenAPIHono<AppEnv>()
+const route = (error: unknown) => () =>
+  Promise.reject(error).catch(refuseGithubAccess)
 
-beforeAll(async () => {
-  initDb(process.env.DATABASE_URL ?? "")
-  const { answerError } = await import("./app.js")
+const abortError = new DOMException(INTERNAL, "AbortError")
+
+let answerError: typeof import("./app.js").answerError
+
+/** The answer of an app with the error handler of ctxpipe, when `work` fails. */
+async function answer(work: () => Promise<unknown>, init?: RequestInit) {
+  const app = new OpenAPIHono<AppEnv>()
   app.onError(answerError)
-  app.get("/error-answer/:kind", async (c) => {
-    await kinds[c.req.param("kind")]?.()
+  app.get("/", async (c) => {
+    await work()
     return c.text("no error")
   })
-  app.get("/error-answer-chat", (c) =>
-    workspaceChatStreamResponse(
-      {
-        conversationId: "conv_error_answer",
-        checkpointNamespace: "",
-        prompt: "Hello",
-        workspaceId: "ws_error_answer",
-        orgId: "org_error_answer",
-        source: "ui",
-        resolveRuntime: async () => {
-          await failedRead()
-          return {}
-        },
-      },
-      c.req.raw,
-    ),
-  )
+  const res = await app.request("/", init)
+  const text = await res.text()
+  expect(text).not.toContain(INTERNAL)
+  return { status: res.status, body: text ? JSON.parse(text) : null }
+}
+
+/** What the client of a chat reads, when the start of its turn fails. */
+async function chatText(work: () => Promise<unknown>) {
+  const text = await workspaceChatStreamResponse({
+    conversationId: "conv_error_answer",
+    checkpointNamespace: "",
+    prompt: "Hello",
+    workspaceId: "ws_error_answer",
+    orgId: "org_error_answer",
+    source: "ui",
+    resolveRuntime: async () => {
+      await work()
+      return {}
+    },
+  }).text()
+  expect(text).not.toContain(INTERNAL)
+  return text
+}
+
+beforeAll(async () => {
+  if (!process.env.DATABASE_URL)
+    throw new Error("DATABASE_URL is required for this integration test")
+  initDb(process.env.DATABASE_URL)
+  answerError = (await import("./app.js")).answerError
 })
 
-const general = { status: 500, body: { message: "Internal server error" } }
-const denied = (status: number) => ({
-  status,
-  body: { message: GIT_REMOTE_ACCESS_MESSAGES.denied },
+it("has a read that Postgres refuses, with the value in the error text", async () => {
+  // 22P02: invalid text representation.
+  await expect(failedRead()).rejects.toMatchObject({
+    message: expect.stringContaining(INTERNAL),
+    cause: { code: "22P02" },
+  })
 })
 
 describe("the answer of a request that fails", () => {
-  it("has a database error whose own text holds the query and the value", async () => {
-    await expect(failedRead()).rejects.toThrow(DrizzleQueryError)
-    await expect(failedRead()).rejects.toThrow(INTERNAL)
-  })
-
-  it.each([
-    ["unexpected", general],
-    ["database", general],
-    ["wrapped", general],
-    ["status of another service", general],
-    ["own error with no status", general],
-    ["GitHub rate limit", general],
-    ["GitHub failure", general],
-    ["GitHub 401", denied(401)],
-    ["GitHub 403", denied(403)],
-    ["GitHub 404", denied(404)],
+  it.each<[string, () => Promise<unknown>, number, object]>([
+    ["unexpected error", thrown(new TypeError(INTERNAL)), 500, GENERAL],
+    ["database error", failedRead, 500, GENERAL],
+    [
+      "wrapped error",
+      thrown(new Error(INTERNAL, { cause: new Error(INTERNAL) })),
+      500,
+      GENERAL,
+    ],
+    ["status of another service", thrown(github(404)), 500, GENERAL],
+    [
+      "own error with no status",
+      thrown(createError({ message: INTERNAL, why: INTERNAL })),
+      500,
+      GENERAL,
+    ],
+    ["abort with a client that is there", thrown(abortError), 500, GENERAL],
+    ["GitHub failure in a route", route(github(502)), 500, GENERAL],
+    [
+      "GitHub rate limit in a route, by its text",
+      route(github(403, { text: "API rate limit exceeded" })),
+      500,
+      GENERAL,
+    ],
+    [
+      "GitHub rate limit in a route, by its header",
+      route(github(403, { headers: { "retry-after": "60" } })),
+      500,
+      GENERAL,
+    ],
+    ["GitHub 401 in a route", route(github(401)), 401, DENIED],
+    ["GitHub 403 in a route", route(github(403)), 403, DENIED],
+    ["GitHub 404 in a route", route(github(404)), 404, DENIED],
     [
       "own error for the caller",
-      {
-        status: 409,
-        body: {
+      thrown(
+        createError({
           message: "The name is in use",
+          status: 409,
           why: "Names are unique",
           fix: "Use another name",
-        },
+          cause: new Error(INTERNAL),
+        }),
+      ),
+      409,
+      {
+        message: "The name is in use",
+        why: "Names are unique",
+        fix: "Use another name",
       },
     ],
     [
       "request that Hono refuses",
-      { status: 400, body: { message: "Malformed JSON in request body" } },
+      thrown(
+        new HTTPException(400, { message: "Malformed JSON in request body" }),
+      ),
+      400,
+      { message: "Malformed JSON in request body" },
     ],
     [
       "repository with no access",
-      {
-        status: 403,
-        body: { message: GIT_REMOTE_ACCESS_MESSAGES.noCredential },
-      },
+      thrown(
+        new GitRemoteAccessError({ hasCredential: false, stderr: INTERNAL }),
+      ),
+      403,
+      { message: GIT_REMOTE_ACCESS_MESSAGES.noCredential },
     ],
-  ])("%s", async (kind, expected) => {
-    const res = await app.request(`/error-answer/${encodeURIComponent(kind)}`)
-    const text = await res.text()
-    expect({ status: res.status, body: JSON.parse(text) }).toEqual(expected)
-    expect(text).not.toContain(INTERNAL)
+  ])("%s", async (_name, work, status, body) => {
+    expect(await answer(work)).toEqual({ status, body })
   })
 
-  it("ends a chat turn with the general text when a database read fails", async () => {
-    const res = await app.request("/error-answer-chat")
-    const text = await res.text()
-    expect(text).toContain("The chat turn failed. Send the message again.")
-    expect(text).not.toContain(INTERNAL)
-    expect(text).not.toContain("select")
+  it("gives an empty 499 when the client went away", async () => {
+    expect(
+      await answer(thrown(abortError), { signal: AbortSignal.abort() }),
+    ).toEqual({ status: 499, body: null })
+  })
+})
+
+describe("a chat turn that fails", () => {
+  it("gives the general text for a failed read, and logs the cause", async () => {
+    const events: unknown[] = []
+    initLogger({
+      pretty: false,
+      silent: true,
+      drain: (ctx) => {
+        events.push(ctx.event)
+      },
+    })
+    try {
+      const text = await chatText(failedRead)
+      expect(text).toContain("The chat turn failed. Send the message again.")
+      expect(text).not.toContain("select")
+      await flushEvlog()
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          step: "workspace-chat-run-error",
+          conversationId: "conv_error_answer",
+          turnId: expect.any(String),
+          error: expect.stringContaining("invalid input syntax"),
+        }),
+      )
+    } finally {
+      initLogger({ enabled: false })
+    }
+  })
+
+  it("keeps the text of a Workspace with no default branch yet", async () => {
+    expect(
+      await chatText(() =>
+        resolveWorkspaceChatTurnRuntime({
+          conversation: {
+            id: "conv_error_answer",
+            orgId: "org_error_answer",
+            workspaceId: "ws_error_answer",
+            lastBranch: null,
+            baseBranch: null,
+          },
+          workspace: {
+            id: "ws_error_answer",
+            orgId: "org_error_answer",
+            workspaceRepositoryUrl: "https://github.com/acme/docs",
+            githubConnectionId: null,
+            writeStatus: "unknown",
+            desiredSha: null,
+            desiredDefaultBranch: null,
+          },
+        }),
+      ),
+    ).toContain("Workspace chat needs a captured default branch")
   })
 })

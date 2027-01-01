@@ -34,6 +34,10 @@ import {
   ORG_INGEST_SANDBOX_LIMIT,
   ORG_RUNNING_SANDBOX_LIMIT,
 } from "./chat-lifecycle.js"
+import {
+  ChatRefusedError,
+  SANDBOX_CAPACITY_TEXTS,
+} from "./chat-refused-error.js"
 import { pushBeforeSandboxDelete } from "./conversation-branch-push.js"
 import type { WorkspaceRevision } from "./revision.js"
 import {
@@ -64,16 +68,12 @@ import {
  */
 const RETRY_GRID_MS = 5 * 60_000
 
-export class SandboxCapacityError extends Error {
+export class SandboxCapacityError extends ChatRefusedError {
   /** Carried into the chat stream's RUN_ERROR, so clients can tell it apart. */
   readonly code = "sandbox_capacity"
   /** `limit`: the organization uses its slots, or the deploy its agent tasks. */
   constructor(limit: "organization" | "deploy") {
-    super(
-      limit === "deploy"
-        ? "All chat sandboxes are in use right now. Try again in a few minutes."
-        : `Workspace chat is at capacity: your organization already has ${ORG_RUNNING_SANDBOX_LIMIT} chats running. Try again in a few minutes, after an idle chat stops.`,
-    )
+    super(SANDBOX_CAPACITY_TEXTS[limit])
     this.name = "SandboxCapacityError"
   }
 }

@@ -6,71 +6,101 @@ import {
 
 import { callerError } from "../../lib/caller-error.js"
 import { log } from "../../observability/logger.js"
+import {
+  ChatRefusedError,
+  EMPTY_ANSWER_TEXT,
+  SANDBOX_CAPACITY_TEXTS,
+} from "./chat-refused-error.js"
 import { maskCredentials } from "./mask-credentials.js"
 
 const CHAT_TURN_FAILED = "The chat turn failed. Send the message again."
 
 /**
- * The codes of the run errors that our code made for the user. The chat
- * engine makes a run error from a thrown error and keeps only its message and
- * its code, so the code tells that the message is ours.
+ * The texts for the user that can come as a run error. The chat engine makes
+ * a run error from a thrown error and keeps only its message and its code. A
+ * model provider can use any code, so the text itself decides.
  */
-const USER_RUN_ERROR_CODES: ReadonlySet<string> = new Set([
-  "chat_refused",
-  "conversation_changed",
-  "empty-answer",
-  "sandbox_capacity",
+const USER_RUN_ERROR_TEXTS: ReadonlySet<string> = new Set([
+  EMPTY_ANSWER_TEXT,
+  ...Object.values(SANDBOX_CAPACITY_TEXTS),
+  // The chat engine writes this text for a stopped run.
+  "Request aborted",
 ])
 
-/** A chat turn that cannot start. Its message is for the user. */
-export class ChatRefusedError extends Error {
-  readonly code = "chat_refused"
+/** The text of an error and of each of its causes, for the log. */
+function errorChain(error: unknown): string {
+  const texts: string[] = []
+  for (
+    let current = error;
+    current != null && texts.length < 5;
+    current = current instanceof Error ? current.cause : undefined
+  )
+    texts.push(
+      current instanceof Error
+        ? (current.stack ?? current.message)
+        : String(current),
+    )
+  return maskCredentials(texts.join("\nCaused by: "))
 }
 
 /**
  * The stream that a client gets. An error that our code made for the user
- * keeps its text, and so does a stop. Each other error (of the database, the
- * model, the sandbox) gives a general text: its own text goes to the log.
+ * keeps its text. Each other error (of the database, the model, the sandbox)
+ * gives a general text, and its own text goes to the log.
+ *
+ * The turn log (`workspace-chat-turn`) has the message of a failed run too.
+ * This line also has the causes and the stack, and it is there for a turn
+ * that fails before its run starts.
  */
 export async function* withUserRunErrors(
   stream: AsyncIterable<StreamChunk>,
   conversationId: string,
 ): AsyncGenerator<StreamChunk> {
-  const logError = (message: string, error?: string) =>
+  let run: { threadId?: string; runId?: string } = {}
+  const runError = (message: string, code?: string) =>
+    ({
+      type: "RUN_ERROR",
+      ...run,
+      timestamp: Date.now(),
+      message,
+      ...(code ? { code } : {}),
+    }) as StreamChunk
+  const logError = (error: unknown) =>
     log.error({
       step: "workspace-chat-run-error",
       conversationId,
-      message: maskCredentials(message),
-      ...(error ? { error: maskCredentials(error) } : {}),
+      turnId: run.runId,
+      message: maskCredentials(
+        error instanceof Error ? error.message : String(error),
+      ),
+      error: errorChain(error),
     })
   try {
     for await (const chunk of stream) {
-      if (
-        chunk.type !== "RUN_ERROR" ||
-        (chunk.code && USER_RUN_ERROR_CODES.has(chunk.code))
-      ) {
+      if (chunk.type === "RUN_STARTED")
+        run = { threadId: chunk.threadId, runId: chunk.runId }
+      if (chunk.type !== "RUN_ERROR") {
         yield chunk
         continue
       }
-      const run = { threadId: chunk.threadId, runId: chunk.runId }
-      if (chunk.code === "aborted") {
-        yield workspaceChatRunError("Request aborted", "aborted", run)
-        continue
-      }
-      logError(chunk.message)
-      yield workspaceChatRunError(CHAT_TURN_FAILED, undefined, run)
+      const forUser = USER_RUN_ERROR_TEXTS.has(chunk.message)
+      if (!forUser) logError(chunk.message)
+      // A new chunk: the chunk of the engine can hold the answer of the model
+      // provider in other fields.
+      yield runError(
+        forUser ? chunk.message : CHAT_TURN_FAILED,
+        forUser ? chunk.code : undefined,
+      )
     }
   } catch (error) {
     if (error instanceof Error && error.name === "AbortError") throw error
-    const code = (error as { code?: unknown } | null)?.code
-    if (typeof code === "string" && USER_RUN_ERROR_CODES.has(code)) throw error
-    const forUser = callerError(error)
-    if (forUser) throw new ChatRefusedError(forUser.message)
-    logError(
-      error instanceof Error ? error.message : String(error),
-      error instanceof Error ? error.stack : undefined,
+    const forUser =
+      error instanceof ChatRefusedError ? error : callerError(error)
+    if (!forUser) logError(error)
+    yield runError(
+      forUser ? maskCredentials(forUser.message) : CHAT_TURN_FAILED,
+      error instanceof ChatRefusedError ? error.code : undefined,
     )
-    throw new Error(CHAT_TURN_FAILED)
   }
 }
 
@@ -123,20 +153,6 @@ export function workspaceChatSandboxSetupChunk(
   } as StreamChunk
 }
 
-export function workspaceChatRunError(
-  message: string,
-  code?: string,
-  run?: { threadId?: string; runId?: string },
-): StreamChunk {
-  return {
-    ...run,
-    type: "RUN_ERROR",
-    message,
-    ...(code ? { code } : {}),
-    timestamp: Date.now(),
-  } as StreamChunk
-}
-
 /**
  * A model can end its turn with no answer text after its last tool call, for
  * example gpt-oss on Bedrock after hidden reasoning only (CTX-1786). The run
@@ -152,8 +168,7 @@ async function* failingRunWithoutAnswer(
     if (chunk.type === "TEXT_MESSAGE_CONTENT" && chunk.delta.trim())
       answered = true
     if (chunk.type === "RUN_FINISHED" && !answered) {
-      const message =
-        "The model ended its turn without an answer. Send a message to continue."
+      const message = EMPTY_ANSWER_TEXT
       yield {
         type: "RUN_ERROR",
         model: chunk.model,

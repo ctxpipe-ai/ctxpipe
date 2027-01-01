@@ -51,10 +51,11 @@ export const betterAuthIdentifyExclude = [
 export const answerError: ErrorHandler<AppEnv> = (error, c) => {
   // Dev: UI is proxied to Vite; clients often abort in-flight module/CSS streams
   // (navigation, HMR, duplicate requests). Those must not become JSON 500 bodies.
+  // Only when the client itself went away: another abort is a failure.
   const isAbort =
-    (error instanceof DOMException && error.name === "AbortError") ||
-    (error instanceof Error && error.name === "AbortError")
-  if (isAbort) {
+    (error instanceof DOMException || error instanceof Error) &&
+    error.name === "AbortError"
+  if (isAbort && c.req.raw.signal.aborted) {
     return new Response(null, { status: 499 })
   }
 
