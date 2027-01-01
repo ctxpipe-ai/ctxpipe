@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // find-stores: the finder of the datasources-infra skill (stores-lib.mjs).
 // It lists the data stores and the infrastructure of each root of the map.
-// It writes nothing. The skill runs only in the repository-wide step, so the
+// It stages no file. The skill runs only in the repository-wide step, so the
 // script refuses --path.
 //
 // node find-stores.mjs --source /ctxpipe/source/<handle> --source-url <url> --source-path <path> \
@@ -12,24 +12,29 @@
 // runs it before each page and takes the count as the length of the cursor
 // (CTX-1487).
 //
-// Else, like the other finders, it lists only the entries that wait: an
-// entry whose pair of an id and a root is done in the tree of the active step
-// (`storeCursor`) is not in the list.
-// `done` and `waiting` count the pairs. The list ends at the size limit of
-// `outputBudget`; then `more` is true. The model writes the plan in parts,
-// and the script prints the next entries when it runs again. An entry shows at most 8
-// evidence entries; `evidenceTotal` gives the full count, and write-stores.mjs
-// reads all of them.
+// Else, it lists the work of one page: the next 2 ids from the cursor that
+// have a pair that waits (`storeCursor`), and for each one the roots that
+// wait. In production, a page with 6 ids took more than the 9 minutes to the
+// step checkpoint (CTX-1312). A page also ends at the size limit of
+// `outputBudget`; the next page then starts inside the id. `page` names the
+// ids. An entry shows at most 8 evidence entries; `evidenceTotal` gives the
+// full count, and write-stores.mjs reads all of them.
+//
+// It also writes the cursor and `more` to patch.json, so that a page that
+// ends with no run of the writer does not end the skill as done. It writes
+// what it listed to page.json, so that the writer takes a decision only on a
+// pair that the model saw.
 
 import { scriptStep, stepArgs } from "../../bin/knowledge-lib.mjs"
-import { outputBudget } from "../../bin/stage-lib.mjs"
+import { outputBudget, writePatch } from "../../bin/stage-lib.mjs"
 import {
   cursorLength,
   findStores,
+  refuseRootStep,
   rootPathsOf,
   storeCandidates,
   storeCursor,
-  refuseRootStep,
+  writeStorePage,
 } from "./stores-lib.mjs"
 
 const { source, rootsFile, rootPath } = stepArgs()
@@ -45,50 +50,52 @@ else {
   // A pair waits when the tree of the step has not done it.
   const { step, repository, index, roots: unitRoots } = scriptStep()
   const result = findStores({ index, source, rootsFile })
-  const candidates = storeCandidates(result)
-  const cursor = storeCursor({
+  const rootPaths = rootPathsOf(result)
+  const { at, of, waiting } = storeCursor({
     step,
     repository,
     index,
     roots: unitRoots,
-    candidates,
-    rootPaths: rootPathsOf(result),
+    candidates: storeCandidates(result),
+    rootPaths,
   })
-  const waits = new Set(cursor.waiting.map((w) => `${w.id} ${w.root}`))
+  writePatch(step, { cursor: { at, of } })
+
   const budget = outputBudget()
   const entries = new Map()
-  const emptyEntry = (root) => ({
-    root,
-    stores: [],
-    infrastructure: [],
-    skipped: [],
-  })
   const entryOf = (root) => {
-    if (!entries.has(root)) entries.set(root, emptyEntry(root))
+    const empty = { root, stores: [], infrastructure: [], skipped: [] }
+    if (!entries.has(root) && budget.take(empty)) entries.set(root, empty)
     return entries.get(root)
   }
+  const foundIn = new Map(result.roots.map((r) => [r.root, r]))
+  /** Each id of the page, with the position after its last listed pair. */
+  const page = new Map()
   // The stores and kinds that wait come first, so that a long list of
   // skipped files cannot hide them. A root entry counts in the budget too.
-  for (const r of result.roots)
-    for (const key of ["stores", "infrastructure"])
-      for (const item of r[key]) {
-        if (!waits.has(`${item.id} ${r.root}`)) continue
-        const shown = { ...item, evidence: item.evidence.slice(0, 8) }
-        if (!entries.has(r.root) && !budget.take(emptyEntry(r.root))) continue
-        if (budget.take(shown)) entryOf(r.root)[key].push(shown)
-      }
+  for (const { candidate, root, position } of waiting) {
+    if (!page.has(candidate.id) && page.size === 2) break
+    const key = candidate.kind === "Database" ? "stores" : "infrastructure"
+    const item =
+      foundIn.get(root)[key].find((e) => e.id === candidate.id) ??
+      candidate.entry
+    const shown = { ...item, evidence: item.evidence.slice(0, 8) }
+    const entry = entryOf(root)
+    if (!entry || !budget.take(shown)) break
+    entry[key].push(shown)
+    page.set(candidate.id, position + 1)
+  }
+  writeStorePage(step, page)
   for (const r of result.roots)
     for (const skip of r.skipped) {
-      if (!entries.has(r.root) && !budget.take(emptyEntry(r.root))) continue
-      if (budget.take(skip)) entryOf(r.root).skipped.push(skip)
+      const entry = entryOf(r.root)
+      if (entry && budget.take(skip)) entry.skipped.push(skip)
     }
   const skipped = result.skipped.filter((skip) => budget.take(skip))
   print({
-    done: cursor.at,
-    waiting: cursor.of - cursor.at,
-    more: budget.more(),
-    roots: result.roots
-      .map((r) => entries.get(r.root))
+    page: [...page.keys()],
+    roots: rootPaths
+      .map((root) => entries.get(root))
       .filter((entry) => entry !== undefined),
     skipped,
   })
