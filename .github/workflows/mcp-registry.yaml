@@ -1,0 +1,47 @@
+name: MCP registry
+
+# Publishes server.json, the entry of the hosted MCP server in the official
+# MCP registry (https://registry.modelcontextprotocol.io). The registry keeps
+# each published version as it is, so a change to server.json needs a new
+# `version`. The registry refuses a version that it already has, and the run
+# fails.
+#
+# The name `io.github.ctxpipe-ai/…` belongs to this GitHub organization. The
+# OIDC token of the job proves it, so the repository holds no key for the
+# registry.
+#
+# The workflow runs on each push to main and looks for the change itself: a
+# `paths` filter reads only the first 300 files of a push.
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  publish:
+    timeout-minutes: 5
+    name: Publish the registry entry
+    runs-on: ubuntu-26.04-arm
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Publish server.json when this push changed it
+        shell: bash
+        env:
+          BEFORE: ${{ github.event.before }}
+          REGISTRY: https://registry.modelcontextprotocol.io
+        run: |
+          if git diff --quiet "$BEFORE" -- server.json; then exit 0; fi
+          identity=$(curl -sS --fail-with-body -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$REGISTRY" | jq -er .value)
+          echo "::add-mask::$identity"
+          token=$(jq -n --arg token "$identity" '{oidc_token: $token}' |
+            curl -sS --fail-with-body --json @- "$REGISTRY/v0.1/auth/github-oidc" | jq -er .registry_token)
+          echo "::add-mask::$token"
+          curl -sS --fail-with-body -H "Authorization: Bearer $token" --json @server.json "$REGISTRY/v0.1/publish"

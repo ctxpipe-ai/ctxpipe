@@ -75,6 +75,12 @@ Research: [Claude plugins](../research/claude-plugins/index.md).
    files hold no setup steps: the README describes the plugin, its tools and
    its data, and links the docs; the skill holds no web address. The install,
    Claude Tag and self-host steps are in the docs (`mcp/claude-plugin`).
+   **Amendment (2027-01-01, [CTX-2591](https://linear.app/ctxpipe/issue/CTX-2591)):**
+   the official MCP registry lists the hosted server as
+   `io.github.ctxpipe-ai/ctxpipe`. Other server lists read that registry. The
+   entry is `server.json` in the root of this repository. A change to it on
+   `main` publishes it (`.github/workflows/mcp-registry.yaml`), with the
+   GitHub identity of the job and no stored key.
 6. **Claude Tag customers** attach the plugin on the Access bundle and add an
    MCP Connector credential for `app.ctxpipe.ai`. Document that the agent acts
    as the admin identity.
