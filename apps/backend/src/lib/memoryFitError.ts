@@ -1,3 +1,8 @@
+import { REPOSITORY_GONE_MESSAGE } from "../domain/codeIngestion/repositoryGone.js"
+import { GIT_REMOTE_ACCESS_MESSAGES } from "../services/git/clone-tree.js"
+import { plainGitRefusalReason } from "../services/git/plain-git-remote.js"
+import { hasErrorName, namedError } from "./error-name.js"
+
 /** User-visible copy when codesearch ingest hits a cgroup/OOM kill. */
 export const CODEBASE_DIDNT_FIT_AVAILABLE_MEMORY =
   "Codebase didn't fit available memory"
@@ -59,16 +64,31 @@ export function isCodesearchTaskDeath(error: unknown): boolean {
   return false
 }
 
+export const INGESTION_CANCELED_MESSAGE = "Repository ingestion canceled"
+
+/** The texts of a failed index run that ctxpipe wrote for the user. */
+const KNOWN_INDEXING_ERRORS: ReadonlySet<string> = new Set([
+  ...Object.values(GIT_REMOTE_ACCESS_MESSAGES),
+  REPOSITORY_GONE_MESSAGE,
+  INGESTION_CANCELED_MESSAGE,
+])
+
+/**
+ * The text that a repository shows for a failed index run. A known text, and
+ * the rule that refused a plain git URL, stay. Each other error gives
+ * `fallback`: its own text is for the log.
+ */
 export function userFacingIndexingError(
-  error: unknown,
+  thrown: unknown,
   fallback = "Repository ingestion failed",
 ): string {
-  if (isMemoryFitFailure(error)) return CODEBASE_DIDNT_FIT_AVAILABLE_MEMORY
-  if (error instanceof Error && error.message.trim()) {
-    return error.message.trim()
-  }
-  if (typeof error === "string" && error.trim()) return error.trim()
-  return fallback
+  const error = namedError(thrown)
+  const text = (error.message ?? "").trim()
+  if (isMemoryFitFailure(thrown) || isMemoryFitFailure(text))
+    return CODEBASE_DIDNT_FIT_AVAILABLE_MEMORY
+  if (hasErrorName(error, "PlainGitUrlError"))
+    return plainGitRefusalReason({ message: text })
+  return KNOWN_INDEXING_ERRORS.has(text) ? text : fallback
 }
 
 export function memoryFitLogFields(error: unknown): {

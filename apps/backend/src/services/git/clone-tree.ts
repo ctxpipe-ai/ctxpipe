@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { isMarkdownPath } from "../../domain/workspaces/layout.js"
+import { PublicError } from "../../lib/public-error.js"
 import { measuredGitFetch } from "./fetch-bytes.js"
 import { startGitProcess, stopGitProcessGroup } from "./git-process.js"
 import { withGitProcessSlot } from "./process-slot.js"
@@ -57,12 +58,12 @@ async function gitExec(
   }
 }
 
-/** A known sentence for the failure card; the arguments hold no credential. */
+/** The text is for the failure card; the arguments hold no credential. */
 function gitTimeoutError(args: readonly string[], timeout: number) {
   const command = args.find(
     (arg, index) => !arg.startsWith("-") && args[index - 1] !== "-C",
   )
-  return new Error(
+  return new PublicError(
     `Git ${command} did not finish in the time that ctxpipe waits (${Math.round(timeout / 1000)} s).`,
   )
 }
@@ -139,7 +140,7 @@ export async function gitOutput(
     }
     const { size } = await stat(file)
     if (size > maxBytes)
-      throw new Error(
+      throw new PublicError(
         `The Git repository is too large for ctxpipe to read in one step: the Git output is ${Math.ceil(size / 2 ** 20)} MiB, and the limit is ${Math.floor(maxBytes / 2 ** 20)} MiB.`,
       )
     return await readFile(file)

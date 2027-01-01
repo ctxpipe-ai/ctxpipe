@@ -24,6 +24,7 @@ import { workspaceGitRead } from "../../domain/workspaces/resolve-revision.js"
 import { workspaceRevisionSchema } from "../../domain/workspaces/revision.js"
 import {
   resolveIngestConflicts,
+  SEMANTIC_MERGE_FAILED,
   SemanticResolveError,
 } from "../../domain/workspaces/semantic-merge.js"
 import { normalizeWorkspaceRepositoryUrl } from "../../domain/workspaces/slug.js"
@@ -361,7 +362,7 @@ export function defineWorkspaceExtractIngestWorkflow() {
                             })
                             return {
                               stopped: "failed" as const,
-                              failed: error.message.slice(0, 300),
+                              failed: SEMANTIC_MERGE_FAILED,
                             }
                           }
                           throw error

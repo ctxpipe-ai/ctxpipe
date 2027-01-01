@@ -59,7 +59,8 @@ export type WorkspaceUpgradeMode = "manual" | "automatic"
 
 type WorkspaceFormatRead =
   | { kind: "format"; format: number; upgrades: WorkspaceUpgradeMode }
-  | { kind: "invalid"; error: string }
+  /** `error` is for the user. `detail` is the text of the YAML parser, for the log. */
+  | { kind: "invalid"; error: string; detail?: string }
 
 /**
  * Read the text of the format file. No file (null) is format 0. A file that
@@ -73,11 +74,15 @@ export function readWorkspaceFormat(text: string | null): WorkspaceFormatRead {
       error: `The file is larger than ${WORKSPACE_FORMAT_MAX_BYTES / 1024} KiB`,
     }
   const document = YAML.parseDocument(text)
-  if (document.errors.length)
+  const [invalid] = document.errors
+  if (invalid) {
+    const line = invalid.linePos?.[0].line
     return {
       kind: "invalid",
-      error: `The file is not valid YAML: ${document.errors[0]?.message}`,
+      error: `The file is not valid YAML${line ? ` (line ${line})` : ""}`,
+      detail: invalid.message,
     }
+  }
   let value: unknown
   try {
     // The file needs no aliases; a cap stops an alias expansion bomb.
@@ -85,7 +90,8 @@ export function readWorkspaceFormat(text: string | null): WorkspaceFormatRead {
   } catch (error) {
     return {
       kind: "invalid",
-      error: error instanceof Error ? error.message : String(error),
+      error: "ctxpipe cannot read the YAML aliases of the file",
+      detail: error instanceof Error ? error.message : String(error),
     }
   }
   const parsed = workspaceFormatSchema.safeParse(value)

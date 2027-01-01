@@ -59,6 +59,7 @@ import {
 } from "../../domain/ingestion/publish-turn.js"
 import {
   resolveIngestConflicts,
+  SEMANTIC_MERGE_FAILED,
   SemanticResolveError,
 } from "../../domain/workspaces/semantic-merge.js"
 import { readWorkspaceFormatAt } from "../../domain/workspaces/workspace-format-tree.js"
@@ -834,7 +835,9 @@ export function defineRepositoryIngestionV2Workflow(
                 return {
                   tip: null,
                   ops: 0,
-                  refused: error.message.slice(0, 300),
+                  refused: failed
+                    ? SEMANTIC_MERGE_FAILED
+                    : error.message.slice(0, 300),
                   rules,
                   ...(failed ? { keepRefs: true as const } : {}),
                 }

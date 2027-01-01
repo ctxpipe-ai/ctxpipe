@@ -49,11 +49,11 @@ export class PlainGitUrlError extends Error {
 /**
  * The reason of a refused plain git URL, as a person reads it: the message
  * of the rule, then the protocol rule of the deployment mode, if the
- * message does not state it yet. The repositories route and the upgrade
- * report show it.
+ * message does not state it yet. The repositories route, the upgrade report
+ * and the status of a repository show it.
  */
 export function plainGitRefusalReason(
-  error: PlainGitUrlError,
+  error: Pick<PlainGitUrlError, "message">,
   policy: PlainGitUrlPolicy = plainGitUrlPolicy(plainGitDeployment()),
 ): string {
   const schemes = plainGitSchemeRule(policy)

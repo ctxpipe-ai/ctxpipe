@@ -10,6 +10,10 @@ import {
   upgradePullRequestText,
 } from "../../domain/upgrades/build-commits.js"
 import {
+  knownFailureText,
+  recordedFailureReason,
+} from "../../domain/upgrades/failure.js"
+import {
   pushUpgradeBranch,
   UpgradeWriteAccessError,
 } from "../../domain/upgrades/push-branch.js"
@@ -37,6 +41,7 @@ import {
 } from "../../domain/workspaces/workspace-format.js"
 import { withWorkspaceWriteContext } from "../../domain/workspaces/write-command.js"
 import { githubRepoFullNameFromWorkspaceUrl } from "../../domain/workspaces/write-status.js"
+import { PublicError } from "../../lib/public-error.js"
 import {
   getWorkspaceUpgradeRow,
   transitionWorkspaceUpgradeRow,
@@ -108,7 +113,8 @@ async function buildAndPushUpgrade(input: {
     )
   const env = parseEnv(process.env)
   const admission = await getWorkspaceWriteAdmission(workspaceId)
-  if (!admission) throw new Error("The Workspace has no repository binding")
+  if (!admission)
+    throw new PublicError("The Workspace has no repository binding")
   // The admission has the format gate: a format file that is not valid or
   // newer than this code makes the Workspace read-only.
   if (admission.writeStatus === "read_only")
@@ -139,7 +145,10 @@ async function buildAndPushUpgrade(input: {
     return { pack, read: readWorkspaceFormat(file?.content ?? null) }
   })
   if (read.kind === "invalid")
-    throw new Error(`${WORKSPACE_FORMAT_PATH} is not valid: ${read.error}`)
+    throw new PublicError(
+      `${WORKSPACE_FORMAT_PATH} is not valid: ${read.error}`,
+      { cause: read.detail },
+    )
   if (read.format >= input.targetFormat || read.format > CODE_FORMAT)
     return { kind: "current", format: read.format }
   const built = await stage("build", () =>
@@ -381,7 +390,7 @@ export function defineWorkspaceUpgrade(steps: readonly GitUpgradeStep[]) {
                   upgradeKey: key,
                 })
                 return finish(UPGRADE_STATUSES.failed, {
-                  failureReason: pull.reason,
+                  failureReason: `GitHub refused the upgrade pull request. ${knownFailureText(pull.reason)}`,
                 })
               }
               return finish(UPGRADE_STATUSES.pr_open, {
@@ -397,7 +406,7 @@ export function defineWorkspaceUpgrade(steps: readonly GitUpgradeStep[]) {
                 },
               })
             }
-            throw new Error(
+            throw new PublicError(
               "The default branch kept changing while ctxpipe opened the upgrade pull request",
             )
           } catch (error) {
@@ -409,8 +418,7 @@ export function defineWorkspaceUpgrade(steps: readonly GitUpgradeStep[]) {
               { step: "workspace-upgrade.failed", upgradeKey: key },
             )
             return finish(UPGRADE_STATUSES.failed, {
-              failureReason:
-                error instanceof Error ? error.message : String(error),
+              failureReason: recordedFailureReason(error),
             })
           }
         },

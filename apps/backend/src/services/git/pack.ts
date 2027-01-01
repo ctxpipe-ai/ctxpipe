@@ -15,6 +15,7 @@ import { pipeline } from "node:stream/promises"
 
 import { trace } from "@opentelemetry/api"
 
+import { PublicError } from "../../lib/public-error.js"
 import { log } from "../../observability/logger.js"
 import { gitRemoteEnvironment, isRegularFile } from "./clone-tree.js"
 import { measuredGitFetch } from "./fetch-bytes.js"
@@ -703,7 +704,7 @@ export async function packGitObjects(
     const maxBytes = 190 * 2 ** 20
     const { size } = await stat(file)
     if (size > maxBytes)
-      throw new Error(
+      throw new PublicError(
         `The Git repository is too large for ctxpipe to read in one step: the Git pack of its commit is ${Math.ceil(size / 2 ** 20)} MiB, and the limit is ${maxBytes / 2 ** 20} MiB.`,
       )
     return (await readFile(file)).toString("base64")

@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm"
 
 import { withOrgDbContext } from "../../db/client.js"
 import { workspaces } from "../../db/schema/workspaces.js"
+import { PublicError } from "../../lib/public-error.js"
 import { listWorkspaceSourceRows } from "../../models/workspace-sources.js"
 import { ownershipMigrationFiles } from "../ingestion/ownership-migration.js"
 import { planSourcesConversion } from "../workspace-sources/convert-to-files.js"
@@ -43,7 +44,7 @@ async function workspaceRow(
       .from(workspaces)
       .where(eq(workspaces.id, ctx.workspaceId)),
   )
-  if (!workspace) throw new Error("The Workspace does not exist")
+  if (!workspace) throw new PublicError("The Workspace does not exist")
   return workspace
 }
 
