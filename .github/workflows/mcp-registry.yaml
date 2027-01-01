@@ -17,9 +17,6 @@ on:
     paths:
       - server.json
 
-concurrency:
-  group: mcp-registry
-
 permissions:
   contents: read
 
