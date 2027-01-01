@@ -15,7 +15,7 @@ import {
 import { requireCurrentOrgId } from "../auth/context.js"
 import { getOrgDb, withOrgDbContext } from "../db/client.js"
 import { workspaceWriteJobs } from "../db/schema/workspaces.js"
-import { safeFailureSummary } from "../domain/upgrades/failure.js"
+import { recordedFailureReason } from "../domain/upgrades/failure.js"
 import type { RepositoryRename } from "../domain/workspace-sources/repository-renames.js"
 import type { UnbornBootstrapBinding } from "../domain/workspaces/bootstrap-input.js"
 import type { ConnectorMirrorSource } from "../domain/workspaces/connector-mirror.js"
@@ -85,14 +85,14 @@ export async function getWorkspaceFileJobStatus(
       runId: sql<string>`${workspaceWriteJobs.payload}->>'workflowRunId'`,
     })
     if (failed.length > 0) {
-      const { rows } = await getOrgDb().execute<{ message: string | null }>(
-        sql`select error->>'message' as message from openworkflow.workflow_runs where id = ${failed[0]?.runId ?? null}`,
+      const { rows } = await getOrgDb().execute<{ error: unknown }>(
+        sql`select error from openworkflow.workflow_runs where id = ${failed[0]?.runId ?? null}`,
       )
-      const summary = safeFailureSummary(rows[0]?.message ?? "")
+      const reason = recordedFailureReason(rows[0]?.error)
       await getOrgDb()
         .update(workspaceWriteJobs)
         .set({
-          payload: sql`jsonb_set(${workspaceWriteJobs.payload}, '{failureReason}', to_jsonb(${`The write stopped before it finished. ${summary || "ctxpipe recorded no reason."}`}::text))`,
+          payload: sql`jsonb_set(${workspaceWriteJobs.payload}, '{failureReason}', to_jsonb(${`The write stopped before it finished. ${reason}`}::text))`,
         })
         .where(and(...forJob, eq(workspaceWriteJobs.status, "failed")))
     }

@@ -1,3 +1,6 @@
+import { hasErrorName, namedError } from "../../lib/error-name.js"
+import { GIT_REMOTE_ACCESS_MESSAGES } from "../../services/git/clone-tree.js"
+
 /**
  * The class of a failed upgrade, for the failure card (CTX-895). The card
  * maps each code to a reason in plain words and one action, so a failure is
@@ -59,6 +62,11 @@ const RULES: Array<{
   code: UpgradeFailureCode
   step: UpgradeFailureStep | null
   match: RegExp
+  /**
+   * What a failure of this class shows when its own text is not ours. The
+   * text matches its own rule. A rule whose lines are all ours has none.
+   */
+  text?: string
   temporary?: true
 }> = [
   // The fixed lines of a step that failed after its 3 attempts.
@@ -86,7 +94,9 @@ const RULES: Array<{
   {
     code: "server_busy",
     step: null,
-    match: /spawn \S+ (?:eagain|enomem|emfile|enfile)\b/,
+    match:
+      /spawn \S+ (?:eagain|enomem|emfile|enfile)\b|the server could not start a process: it runs too many processes, or it has too little memory/,
+    text: "The server could not start a process: it runs too many processes, or it has too little memory.",
     temporary: true,
   },
   {
@@ -99,24 +109,34 @@ const RULES: Array<{
     step: "read_source",
     match:
       /cannot read the default branch|repository not found|authentication failed|could not read username|permission to .* denied/,
+    text: "ctxpipe cannot read the default branch of a repository.",
   },
   {
     code: "workspace_write_access",
     step: "publish",
     match:
       /not writable|write access|contents write|resource not accessible by integration|requires a connected github repository|no_writable_destination/,
+    text: "ctxpipe has no write access to the Workspace repository.",
   },
-  { code: "sandbox", step: "ingest", match: /sandbox/, temporary: true },
+  {
+    code: "sandbox",
+    step: "ingest",
+    match: /sandbox/,
+    text: "The sandbox of the run failed.",
+    temporary: true,
+  },
   {
     code: "publish_conflict",
     step: "publish",
     match: /semantic merge|default branch kept changing|binding changed/,
+    text: "The default branch kept changing, or ctxpipe could not merge its changes.",
     temporary: true,
   },
   {
     code: "model",
     step: "ingest",
     match: /\bmodel\b|provider|rate limit|structured output|overloaded|\b429\b/,
+    text: "The model provider returned an error.",
     temporary: true,
   },
   {
@@ -124,18 +144,25 @@ const RULES: Array<{
     code: "repository_too_large",
     step: null,
     match: /too large for ctxpipe to read|maxbuffer length exceeded/,
+    text: "The repository is too large for ctxpipe to read in one step.",
   },
-  { code: "timeout", step: "wait", match: /waited too long for its turn/ },
+  {
+    code: "timeout",
+    step: "wait",
+    match: /waited too long for its turn/,
+  },
   // A Git command on a large repository (CTX-933).
   {
     code: "timeout",
     step: null,
     match: /^git [a-z-]+ did not finish in the time/m,
+    text: "Git commands did not finish in the time that ctxpipe waits.",
   },
   {
     code: "timeout",
     step: "ingest",
     match: /did not finish in the time/,
+    text: "A step did not finish in the time that ctxpipe waits.",
   },
 ]
 
@@ -155,6 +182,32 @@ export function safeFailureSummary(text: string): string {
     .replace(/\b(token|key|secret|password)=\S+/gi, "$1=[hidden]")
     .replace(/\bBearer\s+\S+/gi, "Bearer [hidden]")
   return clean.length > 240 ? `${clean.slice(0, 239)}…` : clean
+}
+
+/**
+ * The text of ctxpipe for an error text that can be of another program. The
+ * text about a repository that refuses the access stays: it has the fix.
+ */
+export function knownFailureText(text: string): string {
+  if (Object.values<string>(GIT_REMOTE_ACCESS_MESSAGES).includes(text))
+    return text
+  const lower = text.toLowerCase()
+  return (
+    RULES.find((r) => r.match.test(lower))?.text ??
+    "ctxpipe does not know the cause. The log of ctxpipe has more about it."
+  )
+}
+
+/**
+ * The reason that a failed row keeps. The text of a `PublicError` stays. Any
+ * other error keeps its class, with the text of that class.
+ */
+export function recordedFailureReason(thrown: unknown): string {
+  const error = namedError(thrown)
+  const message = error.message ?? ""
+  return hasErrorName(error, "PublicError")
+    ? message
+    : knownFailureText(message)
 }
 
 /**
