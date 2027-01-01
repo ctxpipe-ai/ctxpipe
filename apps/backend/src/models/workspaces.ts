@@ -18,6 +18,7 @@ import { assertNotInOrgDbContext, getOrgDb } from "../db/client.js"
 import { conversations } from "../db/schema/conversations.js"
 import { repositories } from "../db/schema/repositories.js"
 import { repositoryCheckouts } from "../db/schema/repository_checkouts.js"
+import { workspaceMergeWaiters } from "../db/schema/sandbox-locks.js"
 import {
   orgFirstWorkspaces,
   orgMemberPreferences,
@@ -72,6 +73,7 @@ import {
 import { generateObjectId } from "../lib/id.js"
 import { mapPool } from "../lib/mapPool.js"
 import { scrubForModel } from "../retrieval/services/scrubForModel.js"
+import { deleteConversationThreadRecords } from "./conversation-turn-changes.js"
 import { publishedRepositoryCheckoutKey } from "./repositories.js"
 import {
   clearLinkedRepositoryShas,
@@ -951,6 +953,14 @@ export async function deleteWorkspace(
           ),
         )
       await tx
+        .delete(workspaceMergeWaiters)
+        .where(
+          and(
+            eq(workspaceMergeWaiters.orgId, orgId),
+            eq(workspaceMergeWaiters.workspaceId, row.id),
+          ),
+        )
+      const deletedConversations = await tx
         .delete(conversations)
         .where(
           and(
@@ -958,6 +968,9 @@ export async function deleteWorkspace(
             eq(conversations.workspaceId, row.id),
           ),
         )
+        .returning({ id: conversations.id })
+      for (const { id } of deletedConversations)
+        await deleteConversationThreadRecords(tx, id)
       await tx
         .delete(workspaces)
         .where(and(eq(workspaces.orgId, orgId), eq(workspaces.id, row.id)))
