@@ -12,25 +12,35 @@
 // runs it before each page and takes the count as the length of the cursor
 // (CTX-1487).
 //
-// Else, like the other finders, it lists only the entries that wait: an
-// entry whose pair of an id and a root is done in the tree of the active step
-// (`storeCursor`) is not in the list.
-// `done` and `waiting` count the pairs. The list ends at the size limit of
-// `outputBudget`; then `more` is true. The model writes the plan in parts,
-// and the script prints the next entries when it runs again. An entry shows at most 8
-// evidence entries; `evidenceTotal` gives the full count, and write-stores.mjs
-// reads all of them.
+// Else, it lists the work of one page: the next `PAGE_IDS` ids from the
+// cursor that have a pair that waits (`storeCursor`), and for each one only
+// the roots that wait. A page with all the ids reached the step limit before
+// its first write (CTX-1312). `page` names the ids, and `done` and `waiting`
+// count all the pairs. The list ends at the size limit of `outputBudget`;
+// then `more` is true, and the script prints the next entries when it runs
+// again. An entry shows at most 8 evidence entries; `evidenceTotal` gives the
+// full count, and write-stores.mjs reads all of them.
+//
+// It also writes the cursor and `more` to patch.json. So a page that ends
+// with no run of the writer does not end the skill as done.
 
 import { scriptStep, stepArgs } from "../../bin/knowledge-lib.mjs"
-import { outputBudget } from "../../bin/stage-lib.mjs"
+import { outputBudget, writePatch } from "../../bin/stage-lib.mjs"
 import {
   cursorLength,
+  cursorStart,
   findStores,
   rootPathsOf,
   storeCandidates,
   storeCursor,
   refuseRootStep,
 } from "./stores-lib.mjs"
+
+/**
+ * The ids of one page. In production, one page with 6 ids took more than
+ * the 9 minutes to the step checkpoint (CTX-1312).
+ */
+const PAGE_IDS = 2
 
 const { source, rootsFile, rootPath } = stepArgs()
 refuseRootStep(rootPath)
@@ -53,8 +63,31 @@ else {
     roots: unitRoots,
     candidates,
     rootPaths: rootPathsOf(result),
+    from: cursorStart(step),
   })
-  const waits = new Set(cursor.waiting.map((w) => `${w.id} ${w.root}`))
+  writePatch(step, {
+    more: cursor.at < cursor.of,
+    finalMore: true,
+    cursor: { at: cursor.at },
+  })
+  const waitingIds = new Set(cursor.waiting.map((w) => w.id))
+  const first = Math.floor(cursor.at / result.roots.length)
+  const page = candidates
+    .slice(first)
+    .map((c) => c.id)
+    .filter((id) => waitingIds.has(id))
+    .slice(0, PAGE_IDS)
+  const waits = new Set(
+    cursor.waiting
+      .filter((w) => page.includes(w.id))
+      .map((w) => `${w.id} ${w.root}`),
+  )
+  // A root with no evidence waits when its store file has its line and its
+  // claim is missing. It gets the entry of a root that has evidence.
+  const entryById = new Map()
+  for (const r of result.roots)
+    for (const item of [...r.stores, ...r.infrastructure])
+      if (!entryById.has(item.id)) entryById.set(item.id, item)
   const budget = outputBudget()
   const entries = new Map()
   const emptyEntry = (root) => ({
@@ -71,8 +104,10 @@ else {
   // skipped files cannot hide them. A root entry counts in the budget too.
   for (const r of result.roots)
     for (const key of ["stores", "infrastructure"])
-      for (const item of r[key]) {
-        if (!waits.has(`${item.id} ${r.root}`)) continue
+      for (const id of page) {
+        if (!waits.has(`${id} ${r.root}`)) continue
+        if (id.startsWith("Database:") !== (key === "stores")) continue
+        const item = r[key].find((e) => e.id === id) ?? entryById.get(id)
         const shown = { ...item, evidence: item.evidence.slice(0, 8) }
         if (!entries.has(r.root) && !budget.take(emptyEntry(r.root))) continue
         if (budget.take(shown)) entryOf(r.root)[key].push(shown)
@@ -84,8 +119,9 @@ else {
     }
   const skipped = result.skipped.filter((skip) => budget.take(skip))
   print({
-    done: cursor.at,
-    waiting: cursor.of - cursor.at,
+    page,
+    done: cursor.done,
+    waiting: cursor.waiting.length,
     more: budget.more(),
     roots: result.roots
       .map((r) => entries.get(r.root))

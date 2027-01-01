@@ -735,8 +735,11 @@ function rewritten(before, next) {
  * the plans that the page handled before it ended. A skill whose input is
  * not its plans (a model writes the plan) gives `options.cursorAt`: a
  * function that counts the inputs that are done after the page wrote its
- * files. A skill that writes lists gives `options.cursorAt`, because the
- * parts of a list change the count of the plans. `options.claimOrder` is
+ * files; its argument is true when a size limit ended the page. A skill
+ * that writes lists gives `options.cursorAt`, because the
+ * parts of a list change the count of the plans. With `options.cursorOf` (the
+ * length of the input), `more` is true while the cursor is below it, and a
+ * `more` of an earlier script run of the page does not stay (CTX-1312). `options.claimOrder` is
  * described at the order of the plans. `options.more` says that inputs wait
  * for a next page. patch.json holds `more` and `stats` for the host. Prints
  * and returns { ops, skipped, more }.
@@ -853,10 +856,13 @@ export function writeStep(step, plans, skipped = [], options = {}) {
     ensureParent(file)
     writeFileSync(file, text)
   }
+  if (options.cursorAt) at = options.cursorAt(more)
+  if (options.cursorOf !== undefined) more ||= at < options.cursorOf
   const ops = writePatch(step, {
     more,
+    finalMore: options.cursorOf !== undefined,
     stats: options.stats,
-    cursor: { at: options.cursorAt ? options.cursorAt() : at },
+    cursor: { at },
   }).map(({ op, path }) => ({ op, path }))
   const result = { ops, skipped, more }
   process.stdout.write(`${JSON.stringify(result)}\n`)

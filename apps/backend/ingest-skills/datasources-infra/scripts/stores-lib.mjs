@@ -34,6 +34,7 @@ import {
 import {
   baseBlob,
   blobContent,
+  earlierPatch,
   fail,
   readBaseBlobs,
   stagedFile,
@@ -200,6 +201,15 @@ export function storeCandidates(result) {
  * library), and the writer takes its claim with model evidence.
  */
 export const rootPathsOf = (result) => result.roots.map((r) => r.root)
+
+/**
+ * Where the cursor starts in this run of a script: the cursor that an earlier
+ * script run of the page wrote, else the cursor of the page before.
+ */
+export function cursorStart(step) {
+  const at = earlierPatch(step).cursor?.at
+  return Number.isSafeInteger(at) && at >= 0 ? at : step.cursorAt
+}
 
 /** The number of inputs of the cursor: each id with each root. */
 export const cursorLength = (result) =>
@@ -666,12 +676,11 @@ function textOf(step, path) {
 }
 
 /**
- * The cursor of the step (CTX-1487): `{ at, of, waiting }`. The inputs are
- * the pairs of an id of `candidates` and a root of `rootPaths`. A pair that
- * no root uses is never done, so `at` stays below `of`, and the pages end
- * when the model stops saying `more`. A store file serves a pair
- * when the tree (the staged tree, else the step base) has it with the kind
- * of the id, and:
+ * The cursor of the step (CTX-1487, CTX-1312): `{ at, of, done, waiting }`.
+ * The inputs are the pairs of an id of `candidates` and a root of
+ * `rootPaths`, in the order of the ids. `done` counts the pairs that a store
+ * file serves. A store file serves a pair when the tree (the staged tree,
+ * else the step base) has it with the kind of the id, and:
  * - when the root has one Service or App file, that file has a claim to the
  *   store file;
  * - else, the store file has the line of the root (`rootLine`).
@@ -687,9 +696,18 @@ function textOf(step, path) {
  *   are in the tree, also on a next page with an empty plan.
  * - A pair that expects no file is done when a store file of its id serves
  *   it (a claim that a person or an earlier run wrote).
- * The test reads the tree, and a page only adds to it, so a pair that is
- * done stays done. On a re-ingestion, a store that a root claims already is
- * done on the first page. `waiting` lists the pairs that are not done.
+ *
+ * `waiting` lists the pairs that give the model work: a pair that is not
+ * done, and that expects a file or whose root has evidence of the id.
+ *
+ * `at` is a position in the inputs. It starts at `from` and moves past each
+ * id with no pair that waits, and past each id of `decided`: the model
+ * decided on each of its roots, also on a root that does not use the store.
+ * So a store that the model leaves out does not hold the cursor. When a size
+ * limit ended the page (`limited`), a decided id whose files are not all in
+ * the tree stays. At the first id that stays, `at` adds the pairs of the id
+ * that are done, so that an id with many roots moves forward too. `at` never
+ * goes below `from`.
  */
 export function storeCursor({
   step,
@@ -699,6 +717,9 @@ export function storeCursor({
   candidates,
   rootPaths,
   planned = [],
+  from = 0,
+  decided = new Set(),
+  limited = false,
 }) {
   // Each store file once: its kind, the types of its lines of an id, and
   // its lines.
@@ -752,8 +773,13 @@ export function storeCursor({
     )
   }
   const waiting = []
-  let at = 0
-  for (const candidate of candidates) {
+  const first = Math.floor(from / rootPaths.length)
+  let at
+  let done = 0
+  for (const [position, candidate] of candidates.entries()) {
+    let served = 0
+    let waits = false
+    let missing = false
     const marked = [...stores.values()].filter(
       (f) => f.kind === candidate.kind && f.types.has(candidate.type),
     )
@@ -763,15 +789,25 @@ export function storeCursor({
         ...marked.filter((f) => f.lines.has(line)).map((f) => f.path),
         ...(plannedOf.get(`${candidate.id} ${codeRoot}`) ?? []),
       ])
-      const done =
+      const serve =
         expected.size > 0
           ? [...expected].every((path) =>
               serves(stores.get(path), candidate, codeRoot),
             )
           : marked.some((f) => serves(f, candidate, codeRoot))
-      if (done) at++
-      else waiting.push({ id: candidate.id, root: codeRoot })
+      if (serve) served++
+      else if (expected.size > 0 || candidate.roots.has(codeRoot)) {
+        waiting.push({ id: candidate.id, root: codeRoot })
+        waits = true
+        missing ||= expected.size > 0
+      }
     }
+    done += served
+    const passed =
+      !waits || (decided.has(candidate.id) && !(limited && missing))
+    if (at === undefined && position >= first && !passed)
+      at = Math.max(from, position * rootPaths.length + served)
   }
-  return { at, of: candidates.length * rootPaths.length, waiting }
+  const of = candidates.length * rootPaths.length
+  return { at: at ?? of, of, done, waiting }
 }

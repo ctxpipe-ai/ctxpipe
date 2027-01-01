@@ -243,6 +243,46 @@ describe("ingestStepCheckpoint", () => {
   })
 })
 
+describe("a model step at its checkpoint (CTX-1312)", () => {
+  /** A step from cursor 2 whose model works until the checkpoint. */
+  const stoppedStep = (patch: object) => {
+    const root: RootExec = async (script) => ({
+      exitCode: 0,
+      stdout: script.includes("--count")
+        ? '{"count":6}'
+        : script.includes("head -c")
+          ? JSON.stringify(patch)
+          : "",
+      stderr: "",
+      ...(script.includes("opencode run") ? { stopped: true } : {}),
+    })
+    return runIngestShardStep(root, {
+      ...input("datasources-infra"),
+      step: {
+        ...step("datasources-infra"),
+        cursor: { finder: "find-stores.mjs", at: 2 },
+      },
+    })
+  }
+
+  it("keeps a page with no op when its cursor moved forward", async () => {
+    await expect(
+      stoppedStep({ ops: [], more: true, cursor: { at: 3 } }),
+    ).resolves.toMatchObject({ inputs: 6 })
+  })
+
+  it("keeps a page with an op when its cursor did not move", async () => {
+    await expect(
+      stoppedStep({ ops: [{}], more: true, cursor: { at: 2 } }),
+    ).resolves.toMatchObject({ inputs: 6 })
+  })
+
+  it("fails at the time limit with no op and no move of the cursor", async () => {
+    for (const patch of [{ ops: [], cursor: { at: 2 } }, { ops: [] }])
+      await expect(stoppedStep(patch)).rejects.toThrow("time limit")
+  })
+})
+
 /*
  * A clone through the egress proxy (CTX-1470). The sandbox is the
  * environment here: its exec gives the answers of Git in order, and the

@@ -327,7 +327,10 @@ export function writePatch(step, options = {}) {
   }
   ops.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
   const earlier = earlierPatch(step)
-  const more = options.more === true || earlier.more === true
+  // `finalMore`: the script knows the end of its input, so a `more` of an
+  // earlier script run of the page does not stay (CTX-1312).
+  const more =
+    options.more === true || (!options.finalMore && earlier.more === true)
   // `stats` are counts that the host puts on its step span. A later
   // `ctxpipe-finish` keeps the counts of a script. The span has the number of
   // accepted ops as `ctxpipe.ingest.ops`, so `stats` does not count ops.
@@ -343,7 +346,7 @@ export function writePatch(step, options = {}) {
 }
 
 /** The `more`, `stats`, and `cursor` that patch.json of this step already has. */
-function earlierPatch(step) {
+export function earlierPatch(step) {
   try {
     const earlier = JSON.parse(
       readFileSync(join(step.stepDir, "patch.json"), "utf8"),

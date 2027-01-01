@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "datasources-infra find-stores result",
-  "description": "The repository-wide step prints `roots`: for each root, the stores and kinds that wait (no file and no claim yet). `done` and `waiting` count the pairs of an id and a root. When the list passes its size limit, `more` is true.",
+  "description": "The repository-wide step prints `roots`: for each root, the stores and kinds of this page that wait (no file and no claim yet). `done` and `waiting` count all the pairs of an id and a root. When the list passes its size limit, `more` is true.",
   "$defs": {
     "evidence": {
       "type": "object",
@@ -53,8 +53,15 @@
   },
   "type": "object",
   "additionalProperties": false,
-  "required": ["done", "more", "roots", "skipped", "waiting"],
+  "required": ["done", "more", "page", "roots", "skipped", "waiting"],
   "properties": {
+    "page": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "The ids of this page. Decide each one, then name it in `done` of the plan."
+    },
     "roots": {
       "type": "array",
       "items": {

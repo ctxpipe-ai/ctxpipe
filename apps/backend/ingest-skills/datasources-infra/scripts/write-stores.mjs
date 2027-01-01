@@ -11,11 +11,11 @@
 //
 // Plan (plan.schema.json): { "items": [{ "id": "Database:postgres", "name",
 //   "role", "summary"?, "existing"?, "roots": [{ "root", "predicate",
-//   "evidence"? }] }] }
+//   "evidence"? }] }], "done": ["Database:postgres"] }
 //
-// The cursor (CTX-1487) is `storeCursor` of stores-lib.mjs: the pairs of an
-// id and a root that the finder lists, and which of them the tree has done.
-// A pair that the model does not plan is never done.
+// The cursor (CTX-1487) is `storeCursor` of stores-lib.mjs. `done` names the
+// ids that the model decided for each root, also an id with no item: the
+// cursor moves past them (CTX-1312).
 
 import { readFileSync } from "node:fs"
 
@@ -34,6 +34,8 @@ import {
 } from "../../discover-roots/scripts/roots-lib.mjs"
 import { STORES } from "./catalog.mjs"
 import {
+  cursorLength,
+  cursorStart,
   markLine,
   findStores,
   rootLine,
@@ -395,8 +397,16 @@ for (const item of resolved) {
     })
 }
 
+const decided = new Set()
+for (const id of Array.isArray(plan.done) ? plan.done : []) {
+  if (candidateById.has(id)) decided.add(id)
+  else skip(null, "An id of done is not an id that find-stores listed")
+}
+
+const from = cursorStart(step)
 writeStep(step, plans, skipped, {
-  cursorAt: () =>
+  cursorOf: cursorLength(found),
+  cursorAt: (limited) =>
     storeCursor({
       step,
       repository,
@@ -405,5 +415,8 @@ writeStep(step, plans, skipped, {
       candidates,
       rootPaths: rootPathsOf(found),
       planned,
+      from,
+      decided,
+      limited,
     }).at,
 })

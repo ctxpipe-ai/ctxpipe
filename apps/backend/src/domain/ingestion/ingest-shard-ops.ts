@@ -563,7 +563,8 @@ function gateStartsModel(gate: { exitCode: number; stdout: string }): boolean {
  * gives its scripts. `patch.json` holds `more` (ADR-052 section 6). A model
  * step returns the usage that OpenCode reports, when it reports usage. At
  * `step.checkpoint`, a model step stops the model and finishes with
- * `--more`; when it staged nothing, it throws `IngestStepTimeLimitError`.
+ * `--more`; when it staged nothing and its cursor did not move, it throws
+ * `IngestStepTimeLimitError`.
  */
 export async function runIngestShardStep(
   root: RootExec,
@@ -708,9 +709,10 @@ export async function runIngestShardStep(
       `Ingest step ${step.name} failed (${finish.exitCode}): ${finish.stderr.slice(-500)}`,
     )
   if (stopped) {
-    // With no op in patch.json there is nothing to keep, so the attempt
-    // fails at the time limit, as with no checkpoint. Root reads the file
-    // after it stopped each agent process.
+    // With no op in patch.json and no move of the cursor there is nothing to
+    // keep, so the attempt fails at the time limit, as with no checkpoint. A
+    // page can decide inputs that need no op: its cursor then keeps them.
+    // Root reads the file after it stopped each agent process.
     await stopIngestAgentProcesses(root)
     const patch = await root(
       readAgentFileScript(
@@ -718,19 +720,22 @@ export async function runIngestShardStep(
         MAX_PATCH_JSON_BYTES,
       ),
     )
-    const ops = patch.exitCode === 0 ? patchOps(patch.stdout) : undefined
-    if (!ops)
+    const page = patch.exitCode === 0 ? patchPage(patch.stdout) : undefined
+    if (!page)
       throw new IngestStepCommandError(
         "finish",
         patch.exitCode,
         `Ingest step ${step.name}: patch.json is not a regular file of at most ${MAX_PATCH_JSON_BYTES} bytes with a list of ops`,
       )
+    const moved =
+      step.cursor !== undefined && (page.cursor?.at ?? 0) > step.cursor.at
     logIngestEvent("info", "ingestion-v2.step-checkpoint", {
       ingestStep: step.name,
       workspaceId: step.workspaceId,
-      ops: ops.length,
+      ops: page.ops.length,
+      cursorMoved: moved,
     })
-    if (!ops.length) throw new IngestStepTimeLimitError()
+    if (!page.ops.length && !moved) throw new IngestStepTimeLimitError()
   }
   return {
     ...(usage ? { usage } : {}),
@@ -747,13 +752,18 @@ function readAgentFileScript(path: string, maxBytes: number): string {
   return `test -f ${path} && ! test -L ${path} && head -c ${maxBytes + 1} ${path}`
 }
 
-/** The ops of a patch.json; undefined when it is too large or not valid. */
-function patchOps(text: string): unknown[] | undefined {
+/** The ops and the cursor of a patch.json; undefined when it is too large or not valid. */
+function patchPage(
+  text: string,
+): { ops: unknown[]; cursor?: { at: number } } | undefined {
   if (Buffer.byteLength(text) > MAX_PATCH_JSON_BYTES) return undefined
   try {
     return z
-      .object({ ops: z.array(z.unknown()).default([]) })
-      .safeParse(JSON.parse(text)).data?.ops
+      .object({
+        ops: z.array(z.unknown()).default([]),
+        cursor: z.object({ at: z.number() }).optional(),
+      })
+      .safeParse(JSON.parse(text)).data
   } catch {
     // The error of JSON.parse holds a part of the text.
     return undefined
