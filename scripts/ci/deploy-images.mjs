@@ -63,6 +63,14 @@ const backend = [
   "licenses",
 ]
 
+const codesearch = [
+  ...workspace,
+  "shared",
+  "apps/codesearch/package.json",
+  "apps/codesearch/tsconfig.json",
+  "apps/codesearch/src",
+]
+
 export const images = [
   {
     image: "backend",
@@ -107,11 +115,7 @@ export const images = [
     dockerfile: "apps/codesearch/Dockerfile",
     packages: ["@ctxpipe/codesearch"],
     inputs: [
-      ...workspace,
-      "shared",
-      "apps/codesearch/package.json",
-      "apps/codesearch/tsconfig.json",
-      "apps/codesearch/src",
+      ...codesearch,
       "apps/codesearch/scripts",
       "apps/codesearch/start.sh",
       "apps/codesearch/release-assets.txt",
@@ -130,13 +134,7 @@ export const images = [
     dockerfile: "apps/codesearch/Dockerfile",
     target: "zoekt-runner",
     packages: ["@ctxpipe/codesearch"],
-    inputs: [
-      ...workspace,
-      "shared",
-      "apps/codesearch/package.json",
-      "apps/codesearch/tsconfig.json",
-      "apps/codesearch/src",
-    ],
+    inputs: codesearch,
   },
   // Workspace chat sandboxes.
   {

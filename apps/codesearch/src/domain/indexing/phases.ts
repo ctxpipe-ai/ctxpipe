@@ -904,8 +904,8 @@ export async function phaseZoekt(
 ): Promise<void> {
   const writeStep = monotonicWriteStep(ctx)
   await writeStep("indexing_search")
-  if (onIndexSandboxPath()) {
-    const target = indexSandboxTarget(await detectLanguages(ctx.clonePath))
+  const target = indexSandboxTarget()
+  if (target) {
     await withPhase("zoekt", () => indexInSandbox(ctx, target, runSandbox))
     return
   }
@@ -964,6 +964,10 @@ async function indexInSandbox(
   const commit = await readGitHead(ctx.sharedClonePath, ctx.clonePath)
   if (!commit)
     throw new Error("Cannot index a repository without an immutable Git HEAD")
+  // A checkout with no SCIP language needs only zoekt-index, so it goes to
+  // the small image, which starts faster (ADR-081, decision 2).
+  const zoektTask = target.zoektTaskDefinition
+  const languages = zoektTask ? await detectLanguages(ctx.clonePath) : undefined
   const repo = { zoektRepoId: ctx.zoektRepoId, zoektName: ctx.zoektName }
   const runDir = indexRunDir(ctx.orgId, ctx.repoId, ctx.checkoutKey)
   // An older run never serves the SCIP phases of this run.
@@ -975,7 +979,10 @@ async function indexInSandbox(
   const outputDir = join(stagingRoot, randomUUID())
   try {
     const result = await runSandbox({
-      target,
+      target:
+        zoektTask && languages?.length === 0
+          ? { ...target, taskDefinition: zoektTask }
+          : target,
       sharedClonePath: ctx.sharedClonePath,
       commit,
       zoekt: repo,
@@ -985,7 +992,8 @@ async function indexInSandbox(
     const indexers: IndexRunOutcome["indexers"] = {}
     if (result.status !== "done") {
       const gap = result.status
-      for (const indexerId of await detectLanguages(ctx.clonePath)) {
+      for (const indexerId of languages ??
+        (await detectLanguages(ctx.clonePath))) {
         indexers[indexerId] = {
           outcome: "skipped",
           issue: scipIssueText(indexerId, { kind: "missing", gap }),

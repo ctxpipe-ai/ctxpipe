@@ -148,7 +148,8 @@ RUN useradd --system --uid 10001 --user-group --no-create-home \
     --home-dir /nonexistent --shell /usr/sbin/nologin index-runner
 USER 10001
 # The build fails when a program or a module of the runner is missing.
-RUN command -v zoekt-index tar \
+RUN command -v zoekt-index \
+  && command -v tar \
   && bun -e 'await import("/app/apps/codesearch/src/domain/indexSandbox/runner.ts")'
 CMD ["bun", "/app/apps/codesearch/src/domain/indexSandbox/main.ts"]
 

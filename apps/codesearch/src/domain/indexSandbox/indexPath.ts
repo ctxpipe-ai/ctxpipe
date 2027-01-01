@@ -3,12 +3,12 @@
  * six INDEX_SANDBOX_* settings for the sandbox path, or none of them for the
  * in-container path of ADR-079. The setting is committed deploy config:
  * hosted selects it with `hosted:indexSandbox.indexPath`, for all
- * organizations at once.
+ * organizations at once. INDEX_SANDBOX_ZOEKT_TASK_FAMILY is optional on the
+ * sandbox path: the task definition of the small image.
  */
 import { ECSClient } from "@aws-sdk/client-ecs"
 
 import { INDEX_SANDBOX_SETTINGS } from "../../config/env.js"
-import type { ScipIndexerId } from "../indexing/detectLanguages.js"
 import { s3Client } from "../store/shardStore.js"
 import type { IndexSandboxTarget } from "./indexRun.js"
 
@@ -29,14 +29,9 @@ export function onIndexSandboxPath(): boolean {
   return INDEX_SANDBOX_SETTINGS.every((name) => process.env[name])
 }
 
-/**
- * The target of the index run of a checkout. Call it only on the sandbox
- * path (`onIndexSandboxPath`). A checkout with no SCIP language needs only `zoekt-index`: it
- * goes to the small image, which starts faster, when the deploy has one.
- */
-export function indexSandboxTarget(
-  languages: readonly ScipIndexerId[],
-): IndexSandboxTarget {
+/** The target of the index runs on the sandbox path, or undefined. */
+export function indexSandboxTarget(): IndexSandboxTarget | undefined {
+  if (!onIndexSandboxPath()) return undefined
   const setting = (name: (typeof INDEX_SANDBOX_SETTINGS)[number]) =>
     process.env[name] ?? ""
   return {
@@ -44,9 +39,9 @@ export function indexSandboxTarget(
     bucket: setting("INDEX_SANDBOX_BUCKET"),
     ecs: new ECSClient({}),
     cluster: setting("INDEX_SANDBOX_CLUSTER"),
-    taskDefinition:
-      (languages.length === 0 && process.env.INDEX_SANDBOX_ZOEKT_TASK_FAMILY) ||
-      setting("INDEX_SANDBOX_TASK_FAMILY"),
+    taskDefinition: setting("INDEX_SANDBOX_TASK_FAMILY"),
+    zoektTaskDefinition:
+      process.env.INDEX_SANDBOX_ZOEKT_TASK_FAMILY || undefined,
     capacityProvider: setting("INDEX_SANDBOX_CAPACITY_PROVIDER"),
     subnets: [setting("INDEX_SANDBOX_SUBNET")],
     securityGroups: [setting("INDEX_SANDBOX_SECURITY_GROUP")],
