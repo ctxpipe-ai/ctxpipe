@@ -1,6 +1,6 @@
-import { sql } from "drizzle-orm"
+import { OpenAPIHono } from "@hono/zod-openapi"
+import { DrizzleQueryError, sql } from "drizzle-orm"
 import { createError } from "evlog"
-import type { Hono } from "hono"
 import { HTTPException } from "hono/http-exception"
 import { RequestError } from "octokit"
 import { beforeAll, describe, expect, it, vi } from "vitest"
@@ -12,6 +12,10 @@ import {
   GIT_REMOTE_ACCESS_MESSAGES,
   GitRemoteAccessError,
 } from "../services/git/clone-tree.js"
+import type { AppEnv } from "./env.js"
+
+// The app loads the conversation graph, which builds its model at import time.
+vi.hoisted(() => vi.stubEnv("MODEL_PROVIDER_API_KEY", "test-key"))
 
 /** Part of each text that must stay out of the answer. */
 const INTERNAL = "internal-detail"
@@ -63,38 +67,32 @@ const kinds: Record<string, () => unknown> = {
   "GitHub failure": () => github(502).catch(refuseGithubAccess),
 }
 
-vi.mock("../routes/v1/index.js", () => ({
-  registerV1Routes: (app: Hono) => {
-    app.get("/error-answer/:kind", async (c) => {
-      await kinds[c.req.param("kind")]?.()
-      return c.text("no error")
-    })
-    app.get("/error-answer-chat", (c) =>
-      workspaceChatStreamResponse(
-        {
-          conversationId: "conv_error_answer",
-          checkpointNamespace: "",
-          prompt: "Hello",
-          workspaceId: "ws_error_answer",
-          orgId: "org_error_answer",
-          source: "ui",
-          resolveRuntime: async () => {
-            await failedRead()
-            return {}
-          },
-        },
-        c.req.raw,
-      ),
-    )
-    return app
-  },
-}))
-
-let app: { request: (path: string) => Response | Promise<Response> }
+const app = new OpenAPIHono<AppEnv>()
 
 beforeAll(async () => {
-  const { createApp } = await import("./app.js")
-  app = createApp()
+  const { answerError } = await import("./app.js")
+  app.onError(answerError)
+  app.get("/error-answer/:kind", async (c) => {
+    await kinds[c.req.param("kind")]?.()
+    return c.text("no error")
+  })
+  app.get("/error-answer-chat", (c) =>
+    workspaceChatStreamResponse(
+      {
+        conversationId: "conv_error_answer",
+        checkpointNamespace: "",
+        prompt: "Hello",
+        workspaceId: "ws_error_answer",
+        orgId: "org_error_answer",
+        source: "ui",
+        resolveRuntime: async () => {
+          await failedRead()
+          return {}
+        },
+      },
+      c.req.raw,
+    ),
+  )
 })
 
 const general = { status: 500, body: { message: "Internal server error" } }
@@ -104,6 +102,11 @@ const denied = (status: number) => ({
 })
 
 describe("the answer of a request that fails", () => {
+  it("has a database error whose own text holds the query and the value", async () => {
+    await expect(failedRead()).rejects.toThrow(DrizzleQueryError)
+    await expect(failedRead()).rejects.toThrow(INTERNAL)
+  })
+
   it.each([
     ["unexpected", general],
     ["database", general],

@@ -25,7 +25,10 @@ beforeAll(async () => {
       orgId,
       type: "notion",
       config: {
-        ...encodeNotionTokensForDb({ accessToken: "revoked", refreshToken: null }, env),
+        ...encodeNotionTokensForDb(
+          { accessToken: "revoked", refreshToken: null },
+          env,
+        ),
         workspaceId: `notion-${connectionId}`,
         workspaceName: "Example",
         status: "installed",

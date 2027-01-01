@@ -4,6 +4,7 @@ import {
   createAuthMiddleware,
 } from "evlog/better-auth"
 import { evlog } from "evlog/hono"
+import type { ErrorHandler } from "hono"
 import { contextStorage, getContext } from "hono/context-storage"
 import { cors } from "hono/cors"
 import type { ContentfulStatusCode } from "hono/utils/http-status"
@@ -42,6 +43,35 @@ export const betterAuthIdentifyExclude = [
   "/favicon.ico",
   "/@**",
 ] as const
+
+/**
+ * The answer of each request that fails. Only an error that our code made for
+ * the caller keeps its text (`callerError`); the log has every error.
+ */
+export const answerError: ErrorHandler<AppEnv> = (error, c) => {
+  // Dev: UI is proxied to Vite; clients often abort in-flight module/CSS streams
+  // (navigation, HMR, duplicate requests). Those must not become JSON 500 bodies.
+  const isAbort =
+    (error instanceof DOMException && error.name === "AbortError") ||
+    (error instanceof Error && error.name === "AbortError")
+  if (isAbort) {
+    return new Response(null, { status: 499 })
+  }
+
+  const requestLog = c.get("log")
+  if (requestLog) {
+    requestLog.error(error)
+  } else {
+    log.error({
+      message: error instanceof Error ? error.message : String(error),
+      error: error instanceof Error ? error.stack : String(error),
+    })
+  }
+  const answer = callerError(error)
+  if (!answer) return c.json({ message: "Internal server error" }, 500)
+  const { status, ...body } = answer
+  return c.json(body, status as ContentfulStatusCode)
+}
 
 export function createApp() {
   const env = parseEnv(process.env as Record<string, string | undefined>)
@@ -115,30 +145,7 @@ export function createApp() {
     await next()
   })
 
-  app.onError((error, c) => {
-    // Dev: UI is proxied to Vite; clients often abort in-flight module/CSS streams
-    // (navigation, HMR, duplicate requests). Those must not become JSON 500 bodies.
-    const isAbort =
-      (error instanceof DOMException && error.name === "AbortError") ||
-      (error instanceof Error && error.name === "AbortError")
-    if (isAbort) {
-      return new Response(null, { status: 499 })
-    }
-
-    const requestLog = c.get("log")
-    if (requestLog) {
-      requestLog.error(error)
-    } else {
-      log.error({
-        message: error instanceof Error ? error.message : String(error),
-        error: error instanceof Error ? error.stack : String(error),
-      })
-    }
-    const answer = callerError(error)
-    if (!answer) return c.json({ message: "Internal server error" }, 500)
-    const { status, ...body } = answer
-    return c.json(body, status as ContentfulStatusCode)
-  })
+  app.onError(answerError)
 
   // auth
   registerAuthRoutes(app)
