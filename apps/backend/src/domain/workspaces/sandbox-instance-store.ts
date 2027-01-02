@@ -22,6 +22,7 @@ import {
   markSandboxLifecycle,
   timeSandboxLifecycle,
 } from "./sandbox-lifecycle-timing.js"
+import { destroyDetachedProviderSandbox } from "./sandbox-provider.js"
 
 /** Native instance-store access for warm-turn attach proof. */
 export const workspaceChatInstanceAccess = {
@@ -47,6 +48,21 @@ function toTanstackRecord(
   if (row.latestSnapshotId) record.latestSnapshotId = row.latestSnapshotId
   if (row.latestRunId) record.latestRunId = row.latestRunId
   return record
+}
+
+/** Destroy a sandbox whose record failed with `cause`. */
+async function destroyUnrecorded(
+  { provider, providerSandboxId }: TanstackSandboxInstanceRecord,
+  cause: unknown,
+): Promise<void> {
+  await destroyDetachedProviderSandbox({ provider, providerSandboxId }).catch(
+    (error: unknown) => {
+      throw new AggregateError(
+        [cause, error],
+        `The ${provider} sandbox ${providerSandboxId} has no record, and its destroy failed`,
+      )
+    },
+  )
 }
 
 /**
@@ -135,41 +151,49 @@ export function postgresSandboxInstanceStore(input: {
         (input.provider !== undefined && record.provider !== input.provider)
       )
         throw new SandboxInstanceOwnershipConflict(record.key)
-      await withOrgDbContext(input.orgId, async () => {
-        const existing = await timeSandboxLifecycle(
-          "store-upsert-lookup",
-          () => getSandboxInstance(record.key, input.orgId),
-          { key: record.key },
-        )
-        if (existing) assertOwnedRecord(record.key, existing)
-        else workspaceChatInstanceAccess.creates += 1
-        const persisted: SandboxInstanceRecord = {
-          id: record.key,
-          kind,
-          orgId: input.orgId,
-          workspaceId: input.workspaceId,
-          conversationId: record.threadId.trim() || null,
-          provider: record.provider,
-          providerSandboxId: record.providerSandboxId,
-          image: input.image ?? null,
-          // A new sandbox starts on the desired commit; an existing one keeps
-          // the commit it is on until the pre-turn update moves it.
-          revision: existing?.revision ?? input.revision ?? null,
-          latestSnapshotId: record.latestSnapshotId ?? null,
-          latestRunId: record.latestRunId ?? null,
-          state: "live",
-          lastHeartbeatAt: new Date(record.updatedAt),
-        }
-        await timeSandboxLifecycle(
-          "store-upsert-persist",
-          () =>
-            persistSandboxInstance(
-              persisted,
-              existing ? ownershipOf(existing) : undefined,
-            ),
-          { key: persisted.id },
-        )
-      })
+      try {
+        await withOrgDbContext(input.orgId, async () => {
+          const existing = await timeSandboxLifecycle(
+            "store-upsert-lookup",
+            () => getSandboxInstance(record.key, input.orgId),
+            { key: record.key },
+          )
+          if (existing) assertOwnedRecord(record.key, existing)
+          else workspaceChatInstanceAccess.creates += 1
+          const persisted: SandboxInstanceRecord = {
+            id: record.key,
+            kind,
+            orgId: input.orgId,
+            workspaceId: input.workspaceId,
+            conversationId: record.threadId.trim() || null,
+            provider: record.provider,
+            providerSandboxId: record.providerSandboxId,
+            image: input.image ?? null,
+            // A new sandbox starts on the desired commit; an existing one keeps
+            // the commit it is on until the pre-turn update moves it.
+            revision: existing?.revision ?? input.revision ?? null,
+            latestSnapshotId: record.latestSnapshotId ?? null,
+            latestRunId: record.latestRunId ?? null,
+            state: "live",
+            lastHeartbeatAt: new Date(record.updatedAt),
+          }
+          await timeSandboxLifecycle(
+            "store-upsert-persist",
+            () =>
+              persistSandboxInstance(
+                persisted,
+                existing ? ownershipOf(existing) : undefined,
+              ),
+            { key: persisted.id },
+          )
+        })
+      } catch (error) {
+        // The reserved row went with its Workspace during the setup: nothing
+        // names this sandbox, so no sweep finds it.
+        const reserved = await getSandboxInstance(record.key, input.orgId)
+        if (!reserved) await destroyUnrecorded(record, error)
+        throw error
+      }
     },
     async delete(key) {
       const row = await getSandboxInstance(key, input.orgId)

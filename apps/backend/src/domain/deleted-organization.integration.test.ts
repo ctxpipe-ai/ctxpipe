@@ -375,7 +375,10 @@ it("the delete of an organization keeps no row of it in any table, and changes n
       [deleted, other].map(({ orgId }) => ({ grantId, organizationId: orgId })),
     )
   // A run of another namespace, as in a copy of the database.
-  await addRun(deleted.orgId, `other_${deleted.mark}`, { namespace: "other" })
+  await addRun(deleted.orgId, `other_${deleted.mark}`, {
+    namespace: "other",
+    status: "running",
+  })
   const before = await rowsOf(other.mark)
 
   await deleteOrganization(deleted.orgId)
