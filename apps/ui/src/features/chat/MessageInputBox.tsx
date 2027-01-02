@@ -129,7 +129,7 @@ export function MessageInputBox(props: {
         </PromptInput>
       </div>
       {layout === "empty" ? (
-        <p className="mt-2 text-center text-sm text-balance text-muted-foreground">
+        <p className="mt-pair px-4 type-body text-balance text-muted-foreground">
           You are chatting with an AI agent, so check its answers.
         </p>
       ) : null}

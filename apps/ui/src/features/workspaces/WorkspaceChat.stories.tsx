@@ -60,7 +60,7 @@ export const ComposeEmpty = meta.story({
     msw.use(...workspaceShellHandlers())
   },
   play: async ({ canvas }) => {
-    await expect(await canvas.findByText(/\bAI agent\b/)).toBeVisible()
+    await waitFor(() => expect(canvas.getByText(/\bAI agent\b/)).toBeVisible())
   },
 })
 

@@ -1,4 +1,4 @@
-import { expect, userEvent, within } from "storybook/test"
+import { expect, userEvent, waitFor, within } from "storybook/test"
 
 import {
   docsWorkspace,
@@ -69,6 +69,6 @@ export const NoWorkspaces = meta.story({
     selected: null,
   },
   play: async ({ canvas }) => {
-    await expect(canvas.getByText(/\bAI agent\b/)).toBeVisible()
+    await waitFor(() => expect(canvas.getByText(/\bAI agent\b/)).toBeVisible())
   },
 })
