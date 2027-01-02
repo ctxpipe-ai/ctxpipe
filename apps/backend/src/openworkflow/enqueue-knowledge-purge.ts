@@ -21,7 +21,8 @@ export async function enqueueKnowledgePurge(scope: PurgeScope): Promise<void> {
  * Queues the purge of each deleted organization that still has a row. Each
  * deploy calls it on the owner URL, so that a purge that did not end runs
  * again. With no such organization it queues nothing. A failure of one does
- * not stop the others.
+ * not stop the others. Only a test gives `find`: it shares its database with
+ * other tests, so it limits the search to its own organizations.
  */
 export async function queueDeletedOrgPurges(
   find: () => Promise<string[]> = deletedOrgsWithRows,

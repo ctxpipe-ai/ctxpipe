@@ -74,50 +74,25 @@ const runsOfOrgs = () => sql`
   and input->>'orgId' is not null`
 
 /**
- * Deletes each row that a deleted organization left in Postgres, with its
- * sandboxes and the code index of its repositories. Call it after the delete
- * of the organization row: then no request can write a row again. It refuses
- * an organization that exists. Each step can run again, and a failure
- * throws, so that the caller runs it again.
- *
- * 1. It cancels the workflow runs of the organization, which can still write.
- * 2. It revokes the GitHub tokens and destroys the sandboxes. Their rows are
- *    the only record of them, so a sandbox that is left stops the delete,
- *    and only the sweep deletes the row of a token that is still valid.
- * 3. It stops here while a run was canceled less than one hour ago.
- * 4. It deletes the repositories, and then the rows of {@link ORG_TABLES}.
- * 5. It deletes the workflow runs: their inputs and step outputs hold content.
- *
- * The audit log and the runs of the operator jobs stay: they hold ids only.
- *
- * Returns true when it found something to delete. A step of a canceled run
- * goes on until its end and can write a row again, so the caller runs this
- * again later, until two calls in a row find nothing.
+ * Cuts the access that a deleted organization left: it cancels the workflow
+ * runs, which can still write, revokes the GitHub tokens and destroys the
+ * sandboxes. It refuses an organization that exists, and it can run again.
+ * `left`: a token or a sandbox is left, and a later call tries again.
  */
-export async function deleteRowsOfDeletedOrg(orgId: string): Promise<boolean> {
+export async function cutAccessOfDeletedOrg(
+  orgId: string,
+): Promise<{ sandboxes: number; left: boolean }> {
   if (await organizationExists(orgId))
     throw new Error("The organization exists: its rows stay")
-  const db = getSystemDb()
 
   // As the cancel of OpenWorkflow, which reaches only its own namespace.
-  await db.execute(sql`
+  await getSystemDb().execute(sql`
     update openworkflow.workflow_runs
     set status = 'canceled', worker_id = null, available_at = null,
       finished_at = now(), updated_at = now()
     where ${runsOfOrgs()} and input->>'orgId' = ${orgId}
       and status in ('pending', 'running', 'sleeping')
   `)
-  const runs = await db.execute<{
-    namespace: string
-    id: string
-    recent: boolean
-  }>(sql`
-    select namespace_id as namespace, id,
-      status = 'canceled' and finished_at > now() - interval '1 hour' as recent
-    from openworkflow.workflow_runs
-    where ${runsOfOrgs()} and input->>'orgId' = ${orgId}
-  `)
-
   // An expired token needs no revoke. Its row must not stop the delete, also
   // when the key that encrypted it changed.
   await withOrgDbContext(orgId, (tx) =>
@@ -133,10 +108,47 @@ export async function deleteRowsOfDeletedOrg(orgId: string): Promise<boolean> {
         ),
       ),
   )
-  const { nextSweepAt, deleted: sandboxes } =
-    await sweepConversationSandboxes(orgId)
-  if (nextSweepAt)
+  const { nextSweepAt, deleted } = await sweepConversationSandboxes(orgId)
+  return { sandboxes: deleted, left: nextSweepAt !== null }
+}
+
+/**
+ * Deletes each row that a deleted organization left in Postgres, with its
+ * sandboxes and the code index of its repositories. Call it after the delete
+ * of the organization row: then no request can write a row again. It refuses
+ * an organization that exists. Each step can run again, and a failure
+ * throws, so that the caller runs it again.
+ *
+ * 1. It cuts the access ({@link cutAccessOfDeletedOrg}). The rows of the
+ *    tokens and of the sandboxes are the only record of them, so one that is
+ *    left stops the delete, and only the sweep deletes the row of a token that
+ *    is still valid.
+ * 2. It stops here while a run was canceled less than one hour ago.
+ * 3. It deletes the repositories, and then the rows of {@link ORG_TABLES}.
+ * 4. It deletes the workflow runs: their inputs and step outputs hold content.
+ *
+ * The audit log and the runs of the operator jobs stay: they hold ids only.
+ *
+ * Returns true when it found something to delete. A step of a canceled run
+ * goes on until its end and can write a row again, so the caller runs this
+ * again later, until two calls in a row find nothing.
+ */
+export async function deleteRowsOfDeletedOrg(orgId: string): Promise<boolean> {
+  const { sandboxes, left } = await cutAccessOfDeletedOrg(orgId)
+  if (left)
     throw new Error("A sandbox or a GitHub token of the organization is left")
+  const db = getSystemDb()
+
+  const runs = await db.execute<{
+    namespace: string
+    id: string
+    recent: boolean
+  }>(sql`
+    select namespace_id as namespace, id,
+      status = 'canceled' and finished_at > now() - interval '1 hour' as recent
+    from openworkflow.workflow_runs
+    where ${runsOfOrgs()} and input->>'orgId' = ${orgId}
+  `)
 
   // A step that was in progress at the cancel can still write. An ingest shard
   // has a limit of 60 minutes; the other steps are not checked. So only the

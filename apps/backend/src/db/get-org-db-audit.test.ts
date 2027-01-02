@@ -26,9 +26,13 @@ const JOB_READS_WITHOUT_ORG: Record<string, [number, string]> = {
     2,
     "a part of a query: the hourly clean-up of all checkouts lists with it, and each delete runs in the organization's transaction",
   ],
+  "domain/deleted-organization.ts:cutAccessOfDeletedOrg": [
+    1,
+    "a workflow step: it names the organization in the query",
+  ],
   "domain/deleted-organization.ts:deleteRowsOfDeletedOrg": [
-    3,
-    "a workflow step: it names the organization in the queries, and deletes by the ids that it found",
+    2,
+    "a workflow step: it names the organization in the query, and deletes by the ids that it found",
   ],
   "domain/deleted-organization.ts:deletedOrgsWithRows": [
     1,

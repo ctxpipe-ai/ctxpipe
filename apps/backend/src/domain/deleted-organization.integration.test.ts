@@ -452,6 +452,42 @@ it("the purge waits one hour for a run that was active, in each namespace, befor
   expect(await deleteRowsOfDeletedOrg(orgId)).toBe(false)
 })
 
+it("the purge cuts the access while ClickHouse is down", async () => {
+  const { orgId, mark } = await seedOrg()
+  await getSystemDb().delete(organizations).where(eq(organizations.id, orgId))
+  vi.stubEnv("CLICKHOUSE_URL", "http://default:x@127.0.0.1:1/ctxpipe")
+  try {
+    await enqueueKnowledgePurge({ orgId, workspaceId: null })
+    await vi.waitFor(
+      async () => {
+        const failed = await getSystemDb().execute(sql`
+          select 1 from openworkflow.step_attempts s
+          join openworkflow.workflow_runs r
+            on r.namespace_id = s.namespace_id and r.id = s.workflow_run_id
+          where r.input->>'orgId' = ${orgId}
+            and s.step_name = 'purge-knowledge-plane' and s.status = 'failed'`)
+        expect(failed.rows.length).toBeGreaterThan(0)
+      },
+      { timeout: 30_000, interval: 100 },
+    )
+    const left = await rowsOf(mark)
+    expect(left["public.workspace_sandbox_git_tokens"]).toBeUndefined()
+    expect(left["public.workspace_sandbox_instances"]).toBeUndefined()
+    expect(left["public.workspaces"]).toHaveLength(1)
+    expect(
+      left["openworkflow.workflow_runs"]?.filter(
+        (row) => !row.includes("knowledge-purge") && /,pending,/.test(row),
+      ),
+    ).toEqual([])
+  } finally {
+    vi.stubEnv("CLICKHOUSE_URL", "")
+    // The run and its run of the next day.
+    await getSystemDb().execute(sql`
+      delete from openworkflow.workflow_runs
+      where workflow_name = 'knowledge-purge' and input->>'orgId' = ${orgId}`)
+  }
+})
+
 it("the purge keeps the row of a sandbox that starts at the delete, until it can destroy the sandbox", async () => {
   const { orgId, mark } = await seedOrg()
   const id = `workspace_sandbox_instances_${mark}`

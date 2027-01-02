@@ -3,7 +3,10 @@ import { z } from "zod"
 
 import { parseEnv } from "../../config/env.js"
 import { getSystemDb, withOrgDbContext } from "../../db/client.js"
-import { deleteRowsOfDeletedOrg } from "../../domain/deleted-organization.js"
+import {
+  cutAccessOfDeletedOrg,
+  deleteRowsOfDeletedOrg,
+} from "../../domain/deleted-organization.js"
 import { organizationExists } from "../../domain/organization-admin.js"
 import { withSandboxLockIfFree } from "../../domain/workspaces/sandbox-lock-store.js"
 import {
@@ -46,9 +49,9 @@ export const IDLE_CHECKS = 10
  * there. When the row is there and no one holds that lock at
  * {@link IDLE_CHECKS} checks, no delete runs, and the purge stops
  * with no change. An org delete queues the purge in its hook, before the
- * delete of the organization row: when the enqueue fails, the organization row stays, and
- * a new delete queues the purge again. The purge of an org waits while the
- * organization row is there. When the row is still there at
+ * delete of the organization row: when the enqueue fails, the organization
+ * row stays, and a new delete queues the purge again. The purge of an org
+ * waits while the organization row is there. When the row is still there at
  * {@link IDLE_CHECKS} checks, the delete failed, and the purge stops
  * with no change.
  *
@@ -122,8 +125,9 @@ const knowledgePurgeWorkflow = (version: string | undefined) =>
         if ((wait === "workspace" || wait === "org") && ++idle >= IDLE_CHECKS)
           return step.run({ name: `${wait}-kept` }, async () => {
             // A kept Workspace row means no delete. A kept organization row
-            // can be a slow delete, so the run of the next day stays: it purges after the delete, and it never deletes while
-            // the row is there.
+            // can be a slow delete, so the run of the next day stays: it
+            // purges after the delete, and it never deletes while the row is
+            // there.
             if (wait === "workspace") await cancelQueuedPurges(input)
             getLogger().set({
               step: "knowledge-purge",
@@ -133,6 +137,12 @@ const knowledgePurgeWorkflow = (version: string | undefined) =>
           })
         await step.sleep(`await-purge-${check}`, "1 minute")
       }
+      // Before ClickHouse: a ClickHouse that is down must not keep the access.
+      // What is left now, each pass over the rows tries again.
+      if (input.workspaceId === null)
+        await step.run({ name: "cut-org-access", retryPolicy }, () =>
+          cutAccessOfDeletedOrg(input.orgId),
+        )
       const deleted = await step.run(
         { name: "purge-knowledge-plane", retryPolicy },
         async () => {
