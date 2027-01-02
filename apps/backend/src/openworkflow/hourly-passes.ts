@@ -1,6 +1,12 @@
-import type { RetryPolicy } from "openworkflow"
-
 import type { Step } from "./defineObservedWorkflow.js"
+
+/** A step with this policy retries for about one day before the run fails. */
+export const DAY_OF_RETRIES = {
+  initialInterval: "10s",
+  backoffCoefficient: 2,
+  maximumInterval: "1h",
+  maximumAttempts: 30,
+} as const
 
 /**
  * Runs `pass` each hour until two passes in a row find nothing. A step that
@@ -14,20 +20,18 @@ export async function hourlyPasses(
   step: Pick<Step, "run" | "sleep">,
   {
     name,
-    retryPolicy,
     pass,
     stillFound,
   }: {
     /** In the names of the steps: `delete-<name>-<n>` and `await-<name>-<n>`. */
     name: string
-    retryPolicy: Partial<RetryPolicy>
     pass: () => Promise<boolean>
     stillFound: string
   },
 ): Promise<void> {
   for (let n = 1, empty = 0; ; n++) {
     const found = await step.run(
-      { name: `delete-${name}-${n}`, retryPolicy },
+      { name: `delete-${name}-${n}`, retryPolicy: DAY_OF_RETRIES },
       pass,
     )
     empty = found ? 0 : empty + 1

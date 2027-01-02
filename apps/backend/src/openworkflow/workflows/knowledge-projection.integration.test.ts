@@ -28,7 +28,12 @@ import {
   knowledgePurge,
   knowledgePurgeUnversioned,
   knowledgePurgeV2,
+  knowledgePurgeV3,
 } from "./knowledge-purge.js"
+import {
+  repositoryDeletion,
+  repositoryDeletionUnversioned,
+} from "./repository-deletion.js"
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url))
 config({ path: resolve(__dirname, "../../../.env.local"), quiet: true })
@@ -64,6 +69,12 @@ beforeAll(async () => {
   )
   ow.implementWorkflow(knowledgePurge.spec, knowledgePurge.fn)
   ow.implementWorkflow(knowledgePurgeV2.spec, knowledgePurgeV2.fn)
+  ow.implementWorkflow(knowledgePurgeV3.spec, knowledgePurgeV3.fn)
+  ow.implementWorkflow(repositoryDeletion.spec, repositoryDeletion.fn)
+  ow.implementWorkflow(
+    repositoryDeletionUnversioned.spec,
+    repositoryDeletionUnversioned.fn,
+  )
   ow.implementWorkflow(
     knowledgePurgeUnversioned.spec,
     knowledgePurgeUnversioned.fn,
@@ -168,9 +179,11 @@ it.each([
   ["knowledge-projection", knowledgeProjection, knowledgeProjectionUnversioned],
   ["knowledge-purge", knowledgePurge, knowledgePurgeUnversioned],
   ["knowledge-purge", knowledgePurge, knowledgePurgeV2],
+  ["knowledge-purge", knowledgePurge, knowledgePurgeV3],
+  ["repository-deletion", repositoryDeletion, repositoryDeletionUnversioned],
 ] as const)(
   "during a rolling deploy, a worker of an earlier version gives a %s run of this version back, and a worker of this version runs it and the runs of the earlier version",
-  async (_name, workflow, earlierWorkflow) => {
+  async (name, workflow, earlierWorkflow) => {
     // The worker of the earlier version has only the runs of that version.
     // Its body stands for the old code: for an org with no flag row, the
     // projection was `off`, and the purge did not wait for the org delete.
@@ -186,14 +199,19 @@ it.each([
           sql`select status, attempts from openworkflow.workflow_runs where id = ${id}`,
         )
       ).rows[0]
-    // The Workspace has no row, so each run of this version ends with no
-    // write.
-    const input = { orgId, workspaceId }
+    // The Workspace and the repository have no row, so each run of this version
+    // ends with no write.
+    const [input, output] =
+      name === "repository-deletion"
+        ? [
+            { orgId, repositoryId: "no-repository" },
+            { deleted: false, alreadyGone: true },
+          ]
+        : [{ orgId, workspaceId }, null]
 
     // As the new migrate (the backfill) or the new backend (a delete) queues
     // it.
-    // One case is the projection, the other the purge: the union of the two
-    // specs takes no input type.
+    // The union of the specs of the cases takes no input type.
     const queued = await ow.runWorkflow(workflow.spec as never, input)
     const oldWorker = oldRunner.newWorker({ concurrency: 1 })
     await oldWorker.start()
@@ -221,7 +239,7 @@ it.each([
         await vi.waitFor(
           async () => {
             await skipPurgeSleeps(orgId)
-            expect(await run.result({ timeoutMs: 1000 })).toBeNull()
+            expect(await run.result({ timeoutMs: 1000 })).toEqual(output)
           },
           { timeout: 30_000, interval: 100 },
         )

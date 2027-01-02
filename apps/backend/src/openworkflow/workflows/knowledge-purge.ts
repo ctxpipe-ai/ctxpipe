@@ -20,7 +20,7 @@ import { getWorkspaceById } from "../../models/workspaces.js"
 import { getLogger } from "../../observability/logger.js"
 import { enqueueWorkflow } from "../client.js"
 import { defineWorkflow } from "../defineObservedWorkflow.js"
-import { hourlyPasses } from "../hourly-passes.js"
+import { DAY_OF_RETRIES, hourlyPasses } from "../hourly-passes.js"
 import { openWorkflowNamespaceId } from "../namespace.js"
 import { cancelRun } from "../run-ended.js"
 
@@ -85,14 +85,7 @@ const knowledgePurgeWorkflow = (version: string | undefined) =>
     },
     async ({ input, step, run }) => {
       const url = parseEnv(process.env).CLICKHOUSE_URL
-      // A step with this policy retries for about one day before the run
-      // fails.
-      const retryPolicy = {
-        initialInterval: "10s",
-        backoffCoefficient: 2,
-        maximumInterval: "1h",
-        maximumAttempts: 30,
-      } as const
+      const retryPolicy = DAY_OF_RETRIES
       // The first step queues the next purge run of the scope, one day later.
       // A run that ends with no error cancels the queued runs of its scope. A
       // run that fails (a step that still fails after its retries, as while
@@ -177,7 +170,6 @@ const knowledgePurgeWorkflow = (version: string | undefined) =>
       if (input.workspaceId === null)
         await hourlyPasses(step, {
           name: "org-rows",
-          retryPolicy,
           pass: () => deleteRowsOfDeletedOrg(input.orgId),
           stillFound:
             "One day after the delete, the organization still gets new rows",
@@ -190,7 +182,6 @@ const knowledgePurgeWorkflow = (version: string | undefined) =>
         if (workspaceId !== null)
           await hourlyPasses(step, {
             name: "workspace-runs",
-            retryPolicy,
             pass: () => deleteRunsNaming({ orgId, id: workspaceId }),
             stillFound:
               "One day after the delete, a workflow run still names the Workspace",
@@ -250,12 +241,15 @@ const knowledgePurgeWorkflow = (version: string | undefined) =>
   )
 
 /**
- * An org purge deletes each row that the org left in Postgres. A worker of an
- * earlier version does not, so it must not run these runs: it has only the
+ * The purge of a Workspace deletes the workflow runs that name it. A worker of
+ * an earlier version does not, so it must not run these runs: it has only the
  * earlier versions, and OpenWorkflow gives the run back to the queue until a
  * worker of this version takes it.
  */
-export const knowledgePurge = knowledgePurgeWorkflow("3")
+export const knowledgePurge = knowledgePurgeWorkflow("4")
+
+/** The runs that a backend of version 3 queued (CTX-2545). */
+export const knowledgePurgeV3 = knowledgePurgeWorkflow("3")
 
 /** The runs that a backend of version 2 queued (CTX-1712). */
 export const knowledgePurgeV2 = knowledgePurgeWorkflow("2")
