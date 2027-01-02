@@ -1,5 +1,8 @@
 import { z } from "zod"
 
+import { withOrgDbContext } from "../../db/client.js"
+import { DOCS_URL } from "../../lib/docs-url.js"
+import { hasRepositorySource } from "../../models/workspace-source-state.js"
 import { truncateText } from "../framework/budget.js"
 import { resolveCallWorkspaceOrOnly } from "../framework/call-workspace.js"
 import { decodeCursor } from "../framework/cursor.js"
@@ -262,8 +265,23 @@ export const searchCodeTool = defineMcpReadTool({
     )
     mapped.indexes = mapped.indexes.map((at) => grouped.indexes[at] as number)
     mapped.failed.push(...grouped.failed)
+    // With no linked repository, an empty list alone reads as "no match", and
+    // the agent searches again.
+    const noLink =
+      scope.repositories.length +
+        scope.skipped.length +
+        scope.excluded.length ===
+        0 &&
+      !(await withOrgDbContext(org.id, (db) =>
+        hasRepositorySource(db, workspace.id),
+      ))
     const { results, ...page } = pageCodeResults({
-      answer,
+      answer: noLink
+        ? {
+            ...answer,
+            hint: `This Workspace has no linked code repository. To link one, a user opens Settings > Sources > Add repositories in the Workspace: ${DOCS_URL}/docs/workspaces/linked-repositories`,
+          }
+        : answer,
       mapped,
       offset,
       binding,

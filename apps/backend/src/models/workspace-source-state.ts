@@ -624,6 +624,27 @@ async function listPins(
     .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
 }
 
+/**
+ * Tell if a Workspace has a source that links a repository, in any status: a
+ * source that lost its access or that is not valid is still a source.
+ */
+export async function hasRepositorySource(
+  db: Queryable,
+  workspaceId: string,
+): Promise<boolean> {
+  const rows = await db
+    .select({ id: workspaceSources.id })
+    .from(workspaceSources)
+    .where(
+      and(
+        eq(workspaceSources.workspaceId, workspaceId),
+        inArray(workspaceSources.provider, [...LINKING_PROVIDERS]),
+      ),
+    )
+    .limit(1)
+  return rows.length > 0
+}
+
 /** The linked repository with one link id, or null. */
 export async function getLinkedRepositoryPin(
   db: Queryable,

@@ -90,6 +90,7 @@ beforeAll(async () => {
     suffix: [SUFFIX],
     longer: [LONGER],
     "one-label": [ONE_LABEL],
+    "no-link": [],
   }
   for (const [slug, urls] of Object.entries(links)) {
     const { workspaceId } = await seedServedWorkspace({
@@ -257,4 +258,48 @@ describe.each([
       await client.close()
     }
   })
+})
+
+it("search_code tells no linked repository, no index yet, and no match apart", async () => {
+  server.use(
+    http.post("http://codesearch.test/search", () =>
+      HttpResponse.json({ Result: { Files: [] } }),
+    ),
+  )
+  const client = await connectToolClient(seed, searchCodeTool)
+  const call = async (workspace: string) =>
+    (
+      await callTool(client, searchCodeTool.name, {
+        org: seed.orgSlug,
+        workspace,
+        query: "limit",
+        mode: "literal",
+        excludeRepositories: [],
+      })
+    ).structuredContent
+  try {
+    const noLink = await call("no-link")
+    expect(noLink).toMatchObject({ files: [], skipped: [] })
+    expect(noLink?.hint).toMatch(
+      /^This Workspace has no linked code repository\. .*Add repositories.*\/docs\/workspaces\/linked-repositories$/,
+    )
+
+    const notIndexed = await call("longer")
+    expect(notIndexed).toMatchObject({
+      files: [],
+      skipped: [{ reason: "not_indexed" }],
+    })
+    expect(notIndexed).not.toHaveProperty("hint")
+
+    const noMatch = await call("all")
+    expect(noMatch).toMatchObject({ files: [], skipped: [] })
+    expect(noMatch).not.toHaveProperty("hint")
+
+    // The repository is linked, so the user must not link it again.
+    await setSourceOfAll("out_of_access")
+    expect(await call("all")).not.toHaveProperty("hint")
+  } finally {
+    await client.close()
+    await setSourceOfAll("ok")
+  }
 })
