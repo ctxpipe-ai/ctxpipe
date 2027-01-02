@@ -121,19 +121,17 @@ const repositoryDeletionWorkflow = (version: string | undefined) =>
         })
         throw err
       }
-      // Null: no row at the start of this run, so an earlier run deletes them.
-      if (users)
-        await hourlyPasses(step, {
-          name: "repository-runs",
-          pass: () =>
-            deleteRunsNaming({
-              orgId: input.orgId,
-              id: input.repositoryId,
-              users,
-            }),
-          stillFound:
-            "One day after the delete, a workflow run still names the repository",
-        })
+      await hourlyPasses(step, {
+        name: "repository-runs",
+        pass: () =>
+          deleteRunsNaming({
+            orgId: input.orgId,
+            id: input.repositoryId,
+            users,
+          }),
+        stillFound:
+          "One day after the delete, a workflow run still names the repository",
+      })
       logWorkflowMilestone("repository-deletion.complete", {
         repositoryId: input.repositoryId,
         deleted: result.deleted,

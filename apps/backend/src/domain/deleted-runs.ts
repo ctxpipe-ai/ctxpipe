@@ -58,6 +58,7 @@ export async function workspacesUsingRepository({
  *
  * These runs stay, because a Workspace that exists reads them:
  * - For a repository (with `users`), each run of a Workspace that uses it.
+ *   Null: nobody knows the users, so each run of a Workspace stays.
  * - For a Workspace, each ingestion run that also has another Workspace as its
  *   destination: it is the base of the next ingestion there. It goes with the
  *   last of its Workspaces.
@@ -77,22 +78,21 @@ export async function deleteRunsNaming({
   orgId: string
   id: string
   /** The Workspaces that use the repository ({@link workspacesUsingRepository}). */
-  users?: string[]
+  users?: string[] | null
 }): Promise<boolean> {
-  return withOrgDbContext(orgId, async (tx) => {
-    const fields = [
-      "@.workspaceId",
-      "@.workspaceIds[*]",
-      "@.workspaces[*]",
-      "@.destinations[*]",
-      "@.needsUpgrade[*]",
-      "@.repositoryId",
-      "@.sourceRepositoryId",
-    ]
-    const path = `$.** ? (${fields.map((field) => `${field} == $id`).join(" || ")})`
-    const holds = (json: SQL, value: SQL) =>
-      sql`coalesce(jsonb_path_exists(${json}, ${path}::jsonpath, jsonb_build_object('id', ${value})), false)`
-    const names = (value: SQL) => sql`(
+  const fields = [
+    "@.workspaceId",
+    "@.workspaceIds[*]",
+    "@.workspaces[*]",
+    "@.destinations[*]",
+    "@.needsUpgrade[*]",
+    "@.repositoryId",
+    "@.sourceRepositoryId",
+  ]
+  const path = `$.** ? (${fields.map((field) => `${field} == $id`).join(" || ")})`
+  const holds = (json: SQL, value: SQL) =>
+    sql`coalesce(jsonb_path_exists(${json}, ${path}::jsonpath, jsonb_build_object('id', ${value})), false)`
+  const names = (value: SQL) => sql`(
       ${holds(sql`run.input`, value)} or ${holds(sql`run.output`, value)}
       or exists (
         select 1 from openworkflow.step_attempts attempt
@@ -101,29 +101,30 @@ export async function deleteRunsNaming({
           and ${holds(sql`attempt.output`, value)}
       )
     )`
-    const list = (values: readonly string[]) =>
-      sql.join(
-        values.map((value) => sql`${value}`),
-        sql`, `,
-      )
-    // `knowledge-purge` and `repository-deletion` hold only ids and counts.
-    const named = sql`
+  const list = (values: readonly string[]) =>
+    sql.join(
+      values.map((value) => sql`${value}`),
+      sql`, `,
+    )
+  // `knowledge-purge` and `repository-deletion` hold only ids and counts.
+  const named = sql`
       run.input->>'orgId' = ${orgId}
       and run.workflow_name not in ('knowledge-purge', 'repository-deletion')
       and ${names(sql`${id}::text`)}`
-    const shared = sql`exists (
+  const shared = sql`exists (
       select 1 from ${workspaces}
       where ${workspaces.orgId} = ${orgId}
         and ${users ? sql`${workspaces.id} = any(string_to_array(${users.join(",")}, ','))` : sql`true`}
         and ${names(sql`${workspaces.id}`)}
     )`
-    const stays = users
+  const stays =
+    users !== undefined
       ? shared
       : sql`(
           run.workflow_name in (${INGESTION_V2_WORKFLOW_NAME}, ${INGESTION_SHARD_WORKFLOW_NAME})
           and ${shared}
         )`
-    const parentIsOpen = sql`exists (
+  const parentIsOpen = sql`exists (
       select 1 from openworkflow.step_attempts step
       join openworkflow.workflow_runs parent
         on parent.namespace_id = step.namespace_id
@@ -133,8 +134,9 @@ export async function deleteRunsNaming({
         and parent.status in (${list(OPEN_RUN_STATUSES)})
     )`
 
-    // A child goes after its parent. As the cancel of OpenWorkflow, which
-    // reaches only its own namespace.
+  // A child goes after its parent. As the cancel of OpenWorkflow, which
+  // reaches only its own namespace.
+  await withOrgDbContext(orgId, async (tx) => {
     for (let canceled = 1; canceled > 0;)
       canceled =
         (
@@ -146,6 +148,8 @@ export async function deleteRunsNaming({
               and ${named} and not ${shared} and not ${parentIsOpen}
           `)
         ).rowCount ?? 0
+  })
+  return withOrgDbContext(orgId, async (tx) => {
     const result = await tx.execute<{ found: boolean }>(sql`
       with found as materialized (
         select run.namespace_id, run.id,

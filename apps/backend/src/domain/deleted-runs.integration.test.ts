@@ -300,6 +300,19 @@ it("the delete of a repository keeps the runs of a Workspace that uses it", asyn
   expect(await runs()).toEqual({ [ofUser]: "completed" })
 })
 
+it("the delete of a repository that has no row deletes its runs, and keeps the runs of each Workspace", async () => {
+  await end(await index(deleted))
+  const ofWorkspace = await ingestion([kept], deleted)
+  await end(ofWorkspace)
+
+  await ow.runWorkflow(repositoryDeletion.spec, {
+    orgId,
+    repositoryId: deleted,
+  })
+  await deleteEnded("repository-deletion")
+  expect(await runs()).toEqual({ [ofWorkspace]: "completed" })
+})
+
 it("a canceled run stays for one hour, and an open run that works for another Workspace too ends by itself with its child", async () => {
   const scope = { orgId, id: deleted }
   const open = await projection(deleted)
