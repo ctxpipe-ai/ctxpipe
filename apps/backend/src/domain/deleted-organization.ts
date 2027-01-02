@@ -139,9 +139,10 @@ export async function deleteRowsOfDeletedOrg(orgId: string): Promise<boolean> {
     throw new Error("A sandbox or a GitHub token of the organization is left")
 
   // A step that was in progress at the cancel can still write. An ingest shard
-  // has a limit of 60 minutes; the other steps are not checked. So no row goes
-  // in the first hour, and a later pass, or the purge that the next deploy
-  // queues, deletes what a longer step writes.
+  // has a limit of 60 minutes; the other steps are not checked. So only the
+  // rows of the tokens and of the sandboxes go at once, and the other rows wait
+  // for one hour. A later pass, or the purge that the next deploy queues,
+  // deletes what a longer step writes.
   if (runs.rows.some((run) => run.recent)) return true
 
   let found =
