@@ -1,5 +1,20 @@
 # @ctxpipe/aws-cdk
 
+## 4.0.2
+
+### Improvements
+
+- 2b872ad: **API:** An unexpected error gives a general message in the API and in the chat, and the backend log has the error. For a chat turn, look for the step `workspace-chat-run-error`: an error that the chat engine reports has its message and, when the engine gives them, the code, the error type and the request id of the model provider.
+- 83b7bd0: **MCP:** When you revoke an app in Connected apps, its next call is refused, and the app must ask you to authorize it again.
+- e1e7101: **Security:** Postgres now applies row-level security for each organization to the job history too. The first migrate takes a short exclusive lock on the two job tables; when it cannot get the lock in 30 seconds, or when an open job names no organization, it stops with a message, and you can run it again.
+- 52d9b3d: **Workspaces:** A failed index run or upgrade and the file explorer show a text that ctxpipe wrote, with the kind of the failure. The backend and worker logs have the error.
+
+### Bug fixes
+
+- d3addc6: **Ingestion:** the step that finds data stores and infrastructure now works in small pages and keeps each decision, so a large repository no longer uses up its time limit and ends as partial.
+- 5c81864: **Organizations:** the delete of an organization also deletes its remaining data, for example its sandboxes and workflow runs, and the next deploy starts an unfinished delete again. The delete of a Workspace also deletes the change records of its chats, its merge lease and its waiting merges.
+- 3eac1d9: **Workspaces:** the delete of a Workspace or a repository also deletes the history of its background jobs, in the hours after the delete. The history that another Workspace still uses stays with that Workspace.
+
 ## 4.0.1
 
 ### Features
