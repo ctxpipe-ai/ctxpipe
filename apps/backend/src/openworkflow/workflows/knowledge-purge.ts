@@ -3,6 +3,10 @@ import { z } from "zod"
 
 import { parseEnv } from "../../config/env.js"
 import { getSystemDb, withOrgDbContext } from "../../db/client.js"
+import {
+  cutAccessOfDeletedOrg,
+  deleteRowsOfDeletedOrg,
+} from "../../domain/deleted-organization.js"
 import { organizationExists } from "../../domain/organization-admin.js"
 import { withSandboxLockIfFree } from "../../domain/workspaces/sandbox-lock-store.js"
 import {
@@ -10,10 +14,7 @@ import {
   type KnowledgeStore,
   type PurgeScope,
 } from "../../knowledge-store/knowledge-store.js"
-import {
-  deleteOrgKnowledgeState,
-  KNOWLEDGE_PROJECTION_WORKFLOW_NAME,
-} from "../../models/knowledge-state.js"
+import { KNOWLEDGE_PROJECTION_WORKFLOW_NAME } from "../../models/knowledge-state.js"
 import { getWorkspaceById } from "../../models/workspaces.js"
 import { getLogger } from "../../observability/logger.js"
 import { enqueueWorkflow } from "../client.js"
@@ -47,13 +48,15 @@ export const IDLE_CHECKS = 10
  * deletes the row. Thus the purge of a Workspace waits while the row is
  * there. When the row is there and no one holds that lock at
  * {@link IDLE_CHECKS} checks, no delete runs, and the purge stops
- * with no change. An org delete queues the purge in its hook, after the
- * Postgres transaction of the hook and before the delete of the
- * organization row: when the enqueue fails, the organization row stays, and
- * a new delete queues the purge again. The purge of an org waits while the
- * organization row is there. When the row is still there at
+ * with no change. An org delete queues the purge in its hook, before the
+ * delete of the organization row: when the enqueue fails, the organization
+ * row stays, and a new delete queues the purge again. The purge of an org
+ * waits while the organization row is there. When the row is still there at
  * {@link IDLE_CHECKS} checks, the delete failed, and the purge stops
  * with no change.
+ *
+ * The purge of an org also deletes each other row that the org left in
+ * Postgres, and its sandboxes ({@link deleteRowsOfDeletedOrg}).
  *
  * After the DELETEs, the purge makes ClickHouse remove the deleted rows
  * from the parts, and waits until no part holds a row of the scope and the
@@ -122,10 +125,9 @@ const knowledgePurgeWorkflow = (version: string | undefined) =>
         if ((wait === "workspace" || wait === "org") && ++idle >= IDLE_CHECKS)
           return step.run({ name: `${wait}-kept` }, async () => {
             // A kept Workspace row means no delete. A kept organization row
-            // can be a slow delete (the hook purges codesearch before Better
-            // Auth deletes the row), so the run of the next day
-            // stays: it purges after the delete, and it never deletes while
-            // the row is there.
+            // can be a slow delete, so the run of the next day stays: it
+            // purges after the delete, and it never deletes while the row is
+            // there.
             if (wait === "workspace") await cancelQueuedPurges(input)
             getLogger().set({
               step: "knowledge-purge",
@@ -135,14 +137,15 @@ const knowledgePurgeWorkflow = (version: string | undefined) =>
           })
         await step.sleep(`await-purge-${check}`, "1 minute")
       }
+      // Before ClickHouse: a ClickHouse that is down must not keep the access.
+      // For what is left now, the sandbox sweep tries again every 5 minutes.
+      if (input.workspaceId === null)
+        await step.run({ name: "cut-org-access", retryPolicy }, () =>
+          cutAccessOfDeletedOrg(input.orgId),
+        )
       const deleted = await step.run(
         { name: "purge-knowledge-plane", retryPolicy },
         async () => {
-          // The Workspace rows of a deleted org stay, so a projection run
-          // that ran before the delete can have written the state again. The
-          // state of a deleted Workspace went with its row.
-          if (input.workspaceId === null)
-            await deleteOrgKnowledgeState(input.orgId)
           // A worker with no ClickHouse wrote no knowledge plane rows.
           if (!url) {
             getLogger().set({
@@ -153,15 +156,42 @@ const knowledgePurgeWorkflow = (version: string | undefined) =>
           }
           return withStore(url, async (store) => {
             const deleted = await store.purge(input)
-            // Counts only: the log holds no content.
+            // Counts only: the log holds no content. For an org, not the
+            // counts either.
             getLogger().set({
               step: "knowledge-purge",
-              knowledgePurge: { outcome: "purged", deleted },
+              knowledgePurge: {
+                outcome: "purged",
+                ...(input.workspaceId ? { deleted } : {}),
+              },
             })
             return deleted
           })
         },
       )
+      // The state of the knowledge plane goes with the Workspace rows.
+      // A step that was in progress at the cancel of its run can still write.
+      // An ingest shard has a limit of 60 minutes; the other steps are not
+      // checked. So the delete runs again each hour until two passes in a row
+      // find nothing. A later pass deletes a late row, and after the last pass
+      // the purge that the next deploy queues does. One empty pass is not
+      // enough: a pass that crashed after its deletes finds nothing at its
+      // retry. When the last pass still finds a row, the run fails, and the
+      // run of the next day starts again.
+      if (input.workspaceId === null)
+        for (let pass = 1, empty = 0; ; pass++) {
+          const found = await step.run(
+            { name: `delete-org-rows-${pass}`, retryPolicy },
+            () => deleteRowsOfDeletedOrg(input.orgId),
+          )
+          empty = found ? 0 : empty + 1
+          if (empty === 2) break
+          if (found && pass >= 24)
+            throw new Error(
+              "One day after the delete, the organization still gets new rows",
+            )
+          await step.sleep(`await-org-rows-${pass}`, "1 hour")
+        }
       if (deleted === null) return null
       // The DELETEs only hid the rows. The erase removes their bytes from the
       // parts (CTX-1672), also when these DELETEs found no row: an earlier
@@ -212,16 +242,18 @@ const knowledgePurgeWorkflow = (version: string | undefined) =>
   )
 
 /**
- * The version of the plane with no flag (CTX-1712). An org purge waits for
- * the delete of the organization row. A worker of an earlier version does
- * not wait, so it must not run these runs: it has only the run with no
- * version, and OpenWorkflow gives the run back to the queue until a worker
- * of this version takes it.
+ * An org purge deletes each row that the org left in Postgres. A worker of an
+ * earlier version does not, so it must not run these runs: it has only the
+ * earlier versions, and OpenWorkflow gives the run back to the queue until a
+ * worker of this version takes it.
  */
-export const knowledgePurge = knowledgePurgeWorkflow("2")
+export const knowledgePurge = knowledgePurgeWorkflow("3")
+
+/** The runs that a backend of version 2 queued (CTX-1712). */
+export const knowledgePurgeV2 = knowledgePurgeWorkflow("2")
 
 /**
- * The runs that a backend of an earlier version queued, with no version. A
+ * The runs that a backend of the first version queued, with no version. A
  * worker of this version runs them with the same body.
  */
 export const knowledgePurgeUnversioned = knowledgePurgeWorkflow(undefined)

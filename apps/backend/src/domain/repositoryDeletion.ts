@@ -7,11 +7,8 @@ import {
   getOrgDb,
   withOrgDbContext,
 } from "../db/client.js"
-import { organizations } from "../db/schema/auth.js"
-import { claims } from "../db/schema/claims.js"
-import { conversations } from "../db/schema/conversations.js"
-import { objects } from "../db/schema/objects.js"
 import { repositories } from "../db/schema/repositories.js"
+import { orgFirstWorkspaces } from "../db/schema/workspaces.js"
 import { codesearchBaseUrl } from "../lib/agentToolRuntime.js"
 import {
   TransientHttpError,
@@ -239,6 +236,16 @@ async function deleteRepositoryRowPostgres(params: {
   const notionCleared = await clearNotionSyncBindingsForRepository(params)
   const slackCleared = await clearSlackSyncBindingsForRepository(params)
   const pagerdutyCleared = await clearPagerdutySyncBindingsForRepository(params)
+  // The record of the first Workspace has no foreign key to its repository.
+  await db
+    .update(orgFirstWorkspaces)
+    .set({ sourceRepositoryId: "" })
+    .where(
+      and(
+        eq(orgFirstWorkspaces.orgId, params.orgId),
+        eq(orgFirstWorkspaces.sourceRepositoryId, params.repositoryId),
+      ),
+    )
   const del = await db
     .delete(repositories)
     .where(
@@ -260,59 +267,36 @@ async function deleteRepositoryRowPostgres(params: {
 }
 
 /**
- * Wipes all org-scoped product data before Better Auth removes the organization
- * row.
- *
- * Call it outside an org SQL transaction: it opens its own
- * ({@link withOrgDbContext}, with {@link getOrgDb} for all queries and
- * deletes), and then queues a workflow and calls codesearch. Each repository
- * goes through {@link deleteRepositoryWithCodesearchData}. The worker deletes
- * the ClickHouse rows of the knowledge plane (`knowledge-purge`): this
- * function queues that purge after the Postgres deletes.
+ * Deletes each repository of the organization in the order of each delete
+ * path: codesearch purges a repository only while its row exists. A failed
+ * purge throws and keeps the row, and a retry goes on. Call it after the
+ * organization row is gone: the foreign key of a Confluence sync target, which
+ * goes with that row, refuses the delete of a repository. Returns how many it
+ * found.
+ */
+export async function deleteOrgRepositories(orgId: string): Promise<number> {
+  const rows = await withOrgDbContext(orgId, (db) =>
+    db
+      .select({ id: repositories.id })
+      .from(repositories)
+      .where(eq(repositories.orgId, orgId)),
+  )
+  for (const { id } of rows)
+    await deleteRepositoryWithCodesearchData({ orgId, repositoryId: id })
+  return rows.length
+}
+
+/**
+ * Queues the purge of the data of an organization (`knowledge-purge`) before
+ * Better Auth removes the organization row. The worker runs that purge after
+ * the row is gone, so a delete that fails keeps all data. A failed enqueue
+ * fails the delete, and a retry of the delete queues the purge again.
  */
 export async function purgeOrgDataBeforeAuthDelete(
   orgId: string,
 ): Promise<void> {
-  const repoIds = await withOrgDbContext(orgId, async () => {
-    const db = getOrgDb()
-    const [orgRow] = await db
-      .select({ slug: organizations.slug })
-      .from(organizations)
-      .where(eq(organizations.id, orgId))
-      .limit(1)
-    if (!orgRow) return null
-    const rows = await db
-      .select({ id: repositories.id })
-      .from(repositories)
-      .where(eq(repositories.orgId, orgId))
-    return rows.map((row) => row.id)
-  })
-
-  if (!repoIds) {
-    log.error({
-      step: "purgeOrgDataBeforeAuthDelete",
-      message: "purgeOrgDataBeforeAuthDelete: organization not found",
-      orgId,
-    })
-    return
-  }
-
-  // Each repository in the order of each delete path: codesearch purges a
-  // repository only while its row exists. A failed purge fails the hook, so
-  // the organization row stays, and a retry of the delete goes on.
-  for (const repositoryId of repoIds)
-    await deleteRepositoryWithCodesearchData({ orgId, repositoryId })
-
-  await withOrgDbContext(orgId, async () => {
-    const db = getOrgDb()
-    await db.delete(claims).where(eq(claims.orgId, orgId))
-    await db.delete(objects).where(eq(objects.orgId, orgId))
-    await db.delete(conversations).where(eq(conversations.orgId, orgId))
-  })
-
-  // A failed enqueue fails the hook, so the organization row stays, and a
-  // retry of the delete queues the purge again. A dynamic import: the
-  // OpenWorkflow client connects when it loads, and it needs DATABASE_URL.
+  // A dynamic import: the OpenWorkflow client connects when it loads, and it
+  // needs DATABASE_URL.
   const { enqueueKnowledgePurge } =
     await import("../openworkflow/enqueue-knowledge-purge.js")
   await enqueueKnowledgePurge({ orgId, workspaceId: null })

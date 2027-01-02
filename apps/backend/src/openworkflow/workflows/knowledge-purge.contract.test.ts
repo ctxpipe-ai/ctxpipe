@@ -3,9 +3,8 @@ import { randomUUID } from "node:crypto"
 import { eq, sql } from "drizzle-orm"
 import { afterAll, beforeAll, expect, it, vi } from "vitest"
 
-import { getSystemDb, withOrgDbContext } from "../../db/client.js"
+import { getSystemDb } from "../../db/client.js"
 import { organizations } from "../../db/schema/auth.js"
-import { repositories } from "../../db/schema/repositories.js"
 import { purgeOrgDataBeforeAuthDelete } from "../../domain/repositoryDeletion.js"
 import { postgresSandboxLocks } from "../../domain/workspaces/sandbox-lock-store.js"
 import {
@@ -28,6 +27,7 @@ import {
   type NativeHydrationFixture,
   withNativeHydrationFixture,
 } from "../../test/native-hydration-fixture.js"
+import { skipPurgeSleeps } from "../../test/purge-sleeps.js"
 import { workspaceHttpApp } from "../../test/workspace-http-fixture.js"
 import { enqueueWorkflow } from "../client.js"
 import { enqueueKnowledgePurge } from "../enqueue-knowledge-purge.js"
@@ -196,27 +196,6 @@ async function projected(f: NativeHydrationFixture): Promise<void> {
 }
 
 /**
- * Ends each sleep of the purge runs of the org now, as a clock that runs
- * fast: the sleep step and the parked run.
- */
-async function skipPurgeSleeps(orgId: string): Promise<void> {
-  const runs = sql`select id from openworkflow.workflow_runs
-    where namespace_id = ${openWorkflowNamespaceId()}
-      and workflow_name = 'knowledge-purge' and input->>'orgId' = ${orgId}`
-  await getSystemDb().execute(sql`
-    update openworkflow.step_attempts
-    set context = jsonb_set(context, '{resumeAt}', '"1970-01-01T00:00:00.000Z"')
-    where namespace_id = ${openWorkflowNamespaceId()}
-      and kind = 'sleep' and status = 'running' and workflow_run_id in (${runs})
-  `)
-  await getSystemDb().execute(sql`
-    update openworkflow.workflow_runs set available_at = now()
-    where id in (${runs}) and status = 'running' and worker_id is null
-      and available_at > now()
-  `)
-}
-
-/**
  * Wait until each purge run of the org ended, and return the completed
  * runs. A run that ends with `erased` cancels the next run that it queued.
  */
@@ -357,17 +336,8 @@ it(
         const before = await rowsOf(workspace)
         expect(before.documents).toBeGreaterThan(0)
 
-        // The `beforeDeleteOrganization` hook commits its Postgres deletes
-        // and queues the purge of the org.
+        // The `beforeDeleteOrganization` hook only queues the purge of the org.
         await purgeOrgDataBeforeAuthDelete(f.org.id)
-        expect(
-          await withOrgDbContext(f.org.id, (db) =>
-            db
-              .select({ id: repositories.id })
-              .from(repositories)
-              .where(eq(repositories.orgId, f.org.id)),
-          ),
-        ).toEqual([])
         expect(await runsOf("knowledge-purge", f.org.id)).toEqual([
           expect.objectContaining({ workspaceId: null }),
         ])
@@ -401,8 +371,8 @@ it(
         expect(await getKnowledgeState(workspace)).toBeNull()
         expect(await listBranchHeads(workspace)).toEqual([])
 
-        // The Workspace row of the deleted org stays, but a projection run
-        // that starts after the delete of the org row writes nothing.
+        // A projection run that starts after the delete of the org row writes
+        // nothing.
         expect(await projectAgain(f)).toBeNull()
         expect(await rowsOf(workspace)).toEqual(NO_KNOWLEDGE_ROWS)
         expect(await getKnowledgeState(workspace)).toBeNull()

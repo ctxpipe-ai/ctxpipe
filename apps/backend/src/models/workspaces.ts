@@ -39,6 +39,7 @@ import {
   type HydrateUnit,
   LEGACY_UNIT_SOURCE,
 } from "../domain/workspaces/hydrate.js"
+import { deleteWorkspaceMergeLease } from "../domain/workspaces/merge-lease.js"
 import { nextRelinkFields } from "../domain/workspaces/relink.js"
 import {
   type DerivedStoreResult,
@@ -72,6 +73,7 @@ import {
 import { generateObjectId } from "../lib/id.js"
 import { mapPool } from "../lib/mapPool.js"
 import { scrubForModel } from "../retrieval/services/scrubForModel.js"
+import { deleteConversationThreadRecords } from "./conversation-turn-changes.js"
 import { publishedRepositoryCheckoutKey } from "./repositories.js"
 import {
   clearLinkedRepositoryShas,
@@ -950,7 +952,8 @@ export async function deleteWorkspace(
             eq(orgFirstWorkspaces.workspaceId, row.id),
           ),
         )
-      await tx
+      await deleteWorkspaceMergeLease(tx, { orgId, workspaceId: row.id })
+      const deletedConversations = await tx
         .delete(conversations)
         .where(
           and(
@@ -958,6 +961,9 @@ export async function deleteWorkspace(
             eq(conversations.workspaceId, row.id),
           ),
         )
+        .returning({ id: conversations.id })
+      for (const { id } of deletedConversations)
+        await deleteConversationThreadRecords(tx, id)
       await tx
         .delete(workspaces)
         .where(and(eq(workspaces.orgId, orgId), eq(workspaces.id, row.id)))

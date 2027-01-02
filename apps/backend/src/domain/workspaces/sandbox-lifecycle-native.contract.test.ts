@@ -183,6 +183,8 @@ function conversationSandbox(input: {
   workspaceId: string
   conversationId: string
   image?: string
+  /** Runs after the container started, before its row records it. */
+  duringSetup?: (containerId: string) => Promise<void>
 }) {
   const image = input.image ?? IMAGE
   const revision: WorkspaceRevision = {
@@ -208,7 +210,14 @@ function conversationSandbox(input: {
   )
   const definition = defineSandbox({
     id: "sandbox-lifecycle-proof",
-    provider,
+    provider: {
+      ...provider,
+      create: async (options) => {
+        const handle = await provider.create(options)
+        await input.duringSetup?.(handle.id)
+        return handle
+      },
+    },
     lifecycle: { reuse: "thread", snapshot: "none", destroyOnComplete: false },
   })
   const ctx = {
@@ -271,6 +280,45 @@ async function fillSlots(orgId: string, workspaceId: string, count: number) {
       }),
   }
 }
+
+it(
+  "a start whose Workspace is deleted during the setup leaves no container",
+  { timeout: 60_000 },
+  async () => {
+    await withOrg(async (org) => {
+      let containerId = ""
+      const sandbox = conversationSandbox({
+        ...org,
+        conversationId: await org.conversation(),
+        duringSetup: async (id) => {
+          containerId = id
+          expect(await running(id)).toBe(true)
+          await withOrgDbContext(org.orgId, async (db) => {
+            await db
+              .delete(conversations)
+              .where(eq(conversations.orgId, org.orgId))
+            await db.delete(workspaces).where(eq(workspaces.orgId, org.orgId))
+          })
+        },
+      })
+      await expect(sandbox.ensure()).rejects.toThrow()
+      expect(await running(containerId)).toBe("gone")
+
+      // A destroy that fails names the sandbox that is left.
+      await expect(
+        postgresSandboxInstanceStore(org).upsert({
+          key: `lost-${org.orgId}`,
+          provider: "unknown",
+          providerSandboxId: "left-1",
+          threadId: "",
+          updatedAt: Date.now(),
+        }),
+      ).rejects.toThrow(
+        "The unknown sandbox left-1 has no record, and its destroy failed",
+      )
+    })
+  },
+)
 
 it(
   "stops an idle Docker sandbox after 5 minutes, never mid-turn, and the next start resumes it with its files",
