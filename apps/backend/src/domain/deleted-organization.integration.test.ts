@@ -614,7 +614,7 @@ it("a deploy purges the rows of an organization that no longer exists, and a sec
   expect(await rowsOf(live.mark)).toEqual(before)
 })
 
-it("the delete of a Workspace keeps no row that names it, and no change record of its chats", async () => {
+it("the delete of a Workspace keeps no row of the tables of ctxpipe that names it, and no change record of its chats", async () => {
   const { orgId, mark } = await seedOrg()
   const workspaceId = `workspaces_${mark}`
   const chat = { orgId, conversationId: `conversations_${mark}` }
@@ -662,7 +662,7 @@ it("the delete of a Workspace keeps no row that names it, and no change record o
   expect(await listConversationTurnChanges(chat)).toEqual([])
 })
 
-it("the delete of a repository keeps no row that names it", async () => {
+it("the delete of a repository keeps no row of the tables of ctxpipe that names it", async () => {
   const { orgId, mark } = await seedOrg()
   const repositoryId = `repositories_${mark}`
   await withOrgDbContext(orgId, async (db) => {
