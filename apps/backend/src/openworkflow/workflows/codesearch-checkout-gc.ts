@@ -1,9 +1,12 @@
+import { sql } from "drizzle-orm"
 import { z } from "zod"
 
+import { getSystemDb } from "../../db/client.js"
 import {
   collectAllCheckouts,
   type PublishedRebuild,
 } from "../../domain/codesearchCheckoutGc.js"
+import { OPEN_RUN_STATUSES } from "../../domain/workspace-sources/sync-events.js"
 import { enqueueWorkflow } from "../client.js"
 import { defineWorkflow } from "../defineObservedWorkflow.js"
 import { enqueueCodesearchRebuild } from "../enqueue-codesearch-rebuild.js"
@@ -18,6 +21,7 @@ import { enqueueCodesearchRebuild } from "../enqueue-codesearch-rebuild.js"
  * A repository whose published checkout codesearch no longer has (after the
  * codesearch cache reset) gets a codesearch-only index of its published
  * revision: no knowledge ingestion and no model cost.
+ * The job serves each organization, so its run stores only counts.
  */
 export const codesearchCheckoutGc = defineWorkflow(
   {
@@ -29,13 +33,14 @@ export const codesearchCheckoutGc = defineWorkflow(
     await step.run({ name: "schedule-next-hour" }, () =>
       scheduleCodesearchCheckoutGc(new Date(hourStart + 3_600_000)),
     )
-    const result = await step.run({ name: "collect" }, () =>
-      collectAllCheckouts(),
-    )
-    await step.run({ name: "rebuild-published" }, () =>
-      startPublishedRebuilds(result.rebuilds, input.hour),
-    )
-    return result
+    // One step, so that the list of the rebuilds is in no step output. A run
+    // of an earlier version that finished its step `collect` collects again
+    // here, and the key of the hour queues no second index.
+    return step.run({ name: "collect-and-rebuild" }, async () => {
+      const { rebuilds, ...counts } = await collectAllCheckouts()
+      await startPublishedRebuilds(rebuilds, input.hour)
+      return { ...counts, rebuilds: rebuilds.length }
+    })
   },
 )
 
@@ -53,6 +58,31 @@ export async function startPublishedRebuilds(
       rebuild,
       `repository-index-rebuild:${rebuild.repositoryId}:${rebuild.sha}:${hour}`,
     )
+}
+
+/**
+ * Deletes the finished runs of this job that store a list of rebuilds, with
+ * their step attempts. An earlier version stored the list. Each deploy calls
+ * it on the owner URL.
+ */
+export async function deleteRunsWithRebuildList(): Promise<void> {
+  await getSystemDb().execute(sql`
+    delete from openworkflow.workflow_runs run
+    where run.workflow_name = ${codesearchCheckoutGc.spec.name}
+      and run.status not in (${sql.join(
+        OPEN_RUN_STATUSES.map((status) => sql`${status}`),
+        sql`, `,
+      )})
+      and (
+        run.output #> '{rebuilds,0}' is not null
+        or exists (
+          select 1 from openworkflow.step_attempts attempt
+          where attempt.namespace_id = run.namespace_id
+            and attempt.workflow_run_id = run.id
+            and attempt.output #> '{rebuilds,0}' is not null
+        )
+      )
+  `)
 }
 
 /** Queue the run of the UTC hour of `at`, to start at `at`. */

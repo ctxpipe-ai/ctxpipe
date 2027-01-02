@@ -128,6 +128,8 @@ const JOB_READS_WITHOUT_ORG: Record<string, [number, string]> = {
     3,
     "the worker's upkeep of all runs",
   ],
+  "openworkflow/workflows/codesearch-checkout-gc.ts:deleteRunsWithRebuildList":
+    [2, "the migrate step: the runs of this job name no organization"],
   "openworkflow/workflows/knowledge-purge.ts:cancelQueuedPurges": [
     1,
     "a workflow step: it names the organization in the query",

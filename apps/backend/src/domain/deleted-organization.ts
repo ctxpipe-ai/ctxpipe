@@ -31,6 +31,7 @@ import {
 } from "../openworkflow/workflows/conversation-sandbox-sweep.js"
 import { organizationExists } from "./organization-admin.js"
 import { deleteOrgRepositories } from "./repositoryDeletion.js"
+import { OPEN_RUN_STATUSES } from "./workspace-sources/sync-events.js"
 import { sweepConversationSandboxes } from "./workspaces/conversation-sandbox-lifecycle.js"
 import { TOKEN_LIFETIME_MS } from "./workspaces/run-git-tokens.js"
 
@@ -105,7 +106,10 @@ export async function cutAccessOfDeletedOrg(
       finished_at = now(), updated_at = now()
     where ${runsOfOrgs()} and input->>'orgId' = ${orgId}
       and workflow_name <> ${conversationSandboxSweep.spec.name}
-      and status in ('pending', 'running', 'sleeping')
+      and status in (${sql.join(
+        OPEN_RUN_STATUSES.map((status) => sql`${status}`),
+        sql`, `,
+      )})
   `)
   // An expired token needs no revoke. Its row must not stop the delete, also
   // when the key that encrypted it changed.

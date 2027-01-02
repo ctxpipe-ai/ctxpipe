@@ -45,7 +45,8 @@ try {
   // CTX-1712). Thus a self-host needs no operator step. A failed backfill
   // does not fail the deploy: it logs, and the next deploy or hydrate queues
   // the run again. Each deploy also queues again the purge of a
-  // deleted organization that did not end.
+  // deleted organization that did not end, and deletes the finished runs of
+  // the checkout collection that store a list of repositories.
   await backfillAfterMigrate(connectionString)
   log.info({ step: "migrate", message: "[migrate] done" })
 } catch (error) {
@@ -70,6 +71,8 @@ async function backfillAfterMigrate(connectionString: string): Promise<void> {
       await import("../knowledge-plane/backfill.js")
     const { queueDeletedOrgPurges } =
       await import("../openworkflow/enqueue-knowledge-purge.js")
+    const { deleteRunsWithRebuildList } =
+      await import("../openworkflow/workflows/codesearch-checkout-gc.js")
     const { closeOpenWorkflowClient } =
       await import("../openworkflow/client.js")
     try {
@@ -79,6 +82,14 @@ async function backfillAfterMigrate(connectionString: string): Promise<void> {
           step: "migrate.queue_org_purges_failed",
           message:
             "[migrate] queueing the purges of deleted organizations failed",
+          error: formatUnknownError(error),
+        })
+      })
+      await deleteRunsWithRebuildList().catch((error: unknown) => {
+        log.error({
+          step: "migrate.delete_checkout_runs_failed",
+          message:
+            "[migrate] deleting the finished runs of the checkout collection failed",
           error: formatUnknownError(error),
         })
       })
