@@ -38,6 +38,10 @@ const JOB_READS_WITHOUT_ORG: Record<string, [number, string]> = {
     1,
     "the migrate step: it looks for organizations that are deleted",
   ],
+  "domain/deleted-runs.ts:deleteRunsNaming": [
+    3,
+    "a part of a query: each statement runs in the organization's transaction",
+  ],
   "domain/ingestion/ingest-since.ts:findIngestBase": [
     3,
     "a workflow step: it names the organization in the query",

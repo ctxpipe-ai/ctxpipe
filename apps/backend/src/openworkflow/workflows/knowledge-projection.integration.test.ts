@@ -17,6 +17,7 @@ import {
 import { organizations } from "../../db/schema/auth.js"
 import { workspaces } from "../../db/schema/workspaces.js"
 import { servedKnowledgeHeads } from "../../knowledge-reader/knowledge-reader.js"
+import { skipPurgeSleeps } from "../../test/purge-sleeps.js"
 import { MAX_CRASHED_STEP_ATTEMPTS } from "../crash-loop.js"
 import { connectOpenWorkflowBackend } from "../storable-backend.js"
 import {
@@ -216,8 +217,14 @@ it.each([
     const worker = ow.newWorker({ concurrency: 1 })
     await worker.start()
     try {
-      await expect(queued.result({ timeoutMs: 30_000 })).resolves.toBeNull()
-      await expect(earlier.result({ timeoutMs: 30_000 })).resolves.toBeNull()
+      for (const run of [queued, earlier])
+        await vi.waitFor(
+          async () => {
+            await skipPurgeSleeps(orgId)
+            expect(await run.result({ timeoutMs: 1000 })).toBeNull()
+          },
+          { timeout: 30_000, interval: 100 },
+        )
     } finally {
       await worker.stop()
     }

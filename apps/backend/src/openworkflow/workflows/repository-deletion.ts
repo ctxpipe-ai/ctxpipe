@@ -3,12 +3,14 @@ import { z } from "zod"
 import { withOrgIdContext } from "../../auth/withAuth.js"
 import { getSystemDb, withOrgDbContext } from "../../db/client.js"
 import { formatUnknownError } from "../../db/transientDbRetry.js"
+import { deleteRunsNaming } from "../../domain/deleted-runs.js"
 import {
   deleteRepositoryWithCodesearchData,
   prepareRepositoryDeletionPostgres,
 } from "../../domain/repositoryDeletion.js"
 import { flushWorkflowLog, getLogger } from "../../observability/logger.js"
 import { defineWorkflow } from "../defineObservedWorkflow.js"
+import { hourlyPasses } from "../hourly-passes.js"
 import { withLoggedStepAttempt } from "../withLoggedStepAttempt.js"
 
 const repositoryDeletionInputSchema = z.object({
@@ -66,8 +68,9 @@ export const repositoryDeletion = defineWorkflow(
       throw new Error(`Organization not found: ${input.orgId}`)
     }
 
+    let result: { deleted: boolean; alreadyGone: boolean }
     try {
-      return await withOrgIdContext(
+      result = await withOrgIdContext(
         { id: org.id, slug: org.slug },
         async () => {
           const prepared = await step.run({ name: "prepare-purge" }, () =>
@@ -115,5 +118,19 @@ export const repositoryDeletion = defineWorkflow(
       })
       throw err
     }
+    await hourlyPasses(step, {
+      name: "repository-runs",
+      retryPolicy: {
+        initialInterval: "10s",
+        backoffCoefficient: 2,
+        maximumInterval: "1h",
+        maximumAttempts: 30,
+      },
+      pass: () =>
+        deleteRunsNaming({ orgId: input.orgId, id: input.repositoryId }),
+      stillFound:
+        "One day after the delete, a workflow run still names the repository",
+    })
+    return result
   },
 )

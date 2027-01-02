@@ -7,6 +7,7 @@ import {
   cutAccessOfDeletedOrg,
   deleteRowsOfDeletedOrg,
 } from "../../domain/deleted-organization.js"
+import { deleteRunsNaming } from "../../domain/deleted-runs.js"
 import { organizationExists } from "../../domain/organization-admin.js"
 import { withSandboxLockIfFree } from "../../domain/workspaces/sandbox-lock-store.js"
 import {
@@ -19,6 +20,7 @@ import { getWorkspaceById } from "../../models/workspaces.js"
 import { getLogger } from "../../observability/logger.js"
 import { enqueueWorkflow } from "../client.js"
 import { defineWorkflow } from "../defineObservedWorkflow.js"
+import { hourlyPasses } from "../hourly-passes.js"
 import { openWorkflowNamespaceId } from "../namespace.js"
 import { cancelRun } from "../run-ended.js"
 
@@ -56,7 +58,8 @@ export const IDLE_CHECKS = 10
  * with no change.
  *
  * The purge of an org also deletes each other row that the org left in
- * Postgres, and its sandboxes ({@link deleteRowsOfDeletedOrg}).
+ * Postgres, and its sandboxes ({@link deleteRowsOfDeletedOrg}). The purge of
+ * a Workspace deletes the workflow runs that name it ({@link deleteRunsNaming}).
  *
  * After the DELETEs, the purge makes ClickHouse remove the deleted rows
  * from the parts, and waits until no part holds a row of the scope and the
@@ -169,30 +172,34 @@ const knowledgePurgeWorkflow = (version: string | undefined) =>
           })
         },
       )
-      // The state of the knowledge plane goes with the Workspace rows.
-      // A step that was in progress at the cancel of its run can still write.
-      // An ingest shard has a limit of 60 minutes; the other steps are not
-      // checked. So the delete runs again each hour until two passes in a row
-      // find nothing. A later pass deletes a late row, and after the last pass
-      // the purge that the next deploy queues does. One empty pass is not
-      // enough: a pass that crashed after its deletes finds nothing at its
-      // retry. When the last pass still finds a row, the run fails, and the
-      // run of the next day starts again.
+      // After the last pass, the purge that the next deploy queues deletes a
+      // late row. When a last pass fails, the run of the next day starts again.
       if (input.workspaceId === null)
-        for (let pass = 1, empty = 0; ; pass++) {
-          const found = await step.run(
-            { name: `delete-org-rows-${pass}`, retryPolicy },
-            () => deleteRowsOfDeletedOrg(input.orgId),
-          )
-          empty = found ? 0 : empty + 1
-          if (empty === 2) break
-          if (found && pass >= 24)
-            throw new Error(
-              "One day after the delete, the organization still gets new rows",
-            )
-          await step.sleep(`await-org-rows-${pass}`, "1 hour")
-        }
-      if (deleted === null) return null
+        await hourlyPasses(step, {
+          name: "org-rows",
+          retryPolicy,
+          pass: () => deleteRowsOfDeletedOrg(input.orgId),
+          stillFound:
+            "One day after the delete, the organization still gets new rows",
+        })
+      // The passes take one hour or more, so the erase goes first.
+      const deleteWorkspaceRuns = async ({
+        orgId,
+        workspaceId,
+      }: PurgeScope) => {
+        if (workspaceId !== null)
+          await hourlyPasses(step, {
+            name: "workspace-runs",
+            retryPolicy,
+            pass: () => deleteRunsNaming({ orgId, id: workspaceId }),
+            stillFound:
+              "One day after the delete, a workflow run still names the Workspace",
+          })
+      }
+      if (deleted === null) {
+        await deleteWorkspaceRuns(input)
+        return null
+      }
       // The DELETEs only hid the rows. The erase removes their bytes from the
       // parts (CTX-1672), also when these DELETEs found no row: an earlier
       // attempt of the purge step, or an earlier run, can have hidden them.
@@ -230,6 +237,7 @@ const knowledgePurgeWorkflow = (version: string | undefined) =>
           )
         await step.sleep(`await-erase-${check}`, "10 minutes")
       }
+      await deleteWorkspaceRuns(input)
       return step.run({ name: "erased" }, async () => {
         await cancelQueuedPurges(input)
         getLogger().set({
