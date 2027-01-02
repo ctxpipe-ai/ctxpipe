@@ -4,6 +4,7 @@ import { StrictMode, useState } from "react"
 import { expect, userEvent, waitFor, within } from "storybook/test"
 
 import { Button } from "@/components/ui/Button"
+import { chatAiNotice } from "@/features/chat/chat-ai-notice"
 import type { ChatMessage } from "@/features/chat/types"
 import {
   conversationAguiTextEvents,
@@ -60,7 +61,7 @@ export const ComposeEmpty = meta.story({
     msw.use(...workspaceShellHandlers())
   },
   play: async ({ canvas }) => {
-    await waitFor(() => expect(canvas.getByText(/\bAI agent\b/)).toBeVisible())
+    await waitFor(() => expect(canvas.getByText(chatAiNotice)).toBeVisible())
   },
 })
 

@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/Button"
 import type { ChatStatus } from "@/features/chat/types"
 import { cn } from "@/lib/utils"
 
+import { chatAiNotice } from "./chat-ai-notice"
 import { chatColumnClassName } from "./chat-column"
 import { readChatDraft, writeChatDraft } from "./chat-draft"
 
@@ -130,7 +131,7 @@ export function MessageInputBox(props: {
       </div>
       {layout === "empty" ? (
         <p className="mt-pair px-4 type-body text-balance text-muted-foreground">
-          You are chatting with an AI agent, so check its answers.
+          {chatAiNotice}
         </p>
       ) : null}
       {suggestions && suggestions.length > 0 ? (
