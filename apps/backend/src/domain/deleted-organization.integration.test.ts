@@ -3,7 +3,7 @@ import { resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { config } from "dotenv"
-import { eq, inArray, sql } from "drizzle-orm"
+import { eq, getTableName, inArray, sql } from "drizzle-orm"
 import { http, HttpResponse, passthrough } from "msw"
 import { setupServer } from "msw/node"
 import { OpenWorkflow } from "openworkflow"
@@ -51,6 +51,8 @@ import { passHourAfterCancel, skipPurgeSleeps } from "../test/purge-sleeps.js"
 import {
   deletedOrgsWithRows,
   deleteRowsOfDeletedOrg,
+  REFERENCE_TABLES,
+  SEARCHED_TABLES,
 } from "./deleted-organization.js"
 import { deleteOrganization } from "./organization-admin.js"
 import { deleteRepositoryWithCodesearchData } from "./repositoryDeletion.js"
@@ -82,6 +84,8 @@ type Column = {
   required: boolean
   /** The table of its foreign key. */
   parent: string | null
+  /** The key is required, and the delete of the parent deletes the row. */
+  cascade: boolean
 }
 
 let columns: Column[]
@@ -115,7 +119,8 @@ beforeAll(async () => {
     select c.relname as "table", a.attname as name,
       format_type(a.atttypid, a.atttypmod) as type,
       a.attnotnull and not a.atthasdef and a.attidentity = '' as required,
-      p.relname as parent
+      p.relname as parent,
+      a.attnotnull and coalesce(f.confdeltype = 'c', false) as cascade
     from pg_attribute a
     join pg_class c on c.oid = a.attrelid and c.relkind = 'r'
     join pg_namespace n on n.oid = c.relnamespace and n.nspname = 'public'
@@ -175,7 +180,7 @@ const namesWorkspace = (name: string) =>
   /(^|_)workspace_id$/.test(name) && !/^(linear|notion)_/.test(name)
 
 /** The tables that hold rows of an organization, found from the schema. */
-function orgTables(): string[] {
+function orgTables(kept = KEPT): string[] {
   const owned = new Set<string>()
   for (let size = -1; size !== owned.size;) {
     size = owned.size
@@ -188,7 +193,7 @@ function orgTables(): string[] {
       )
         owned.add(table)
   }
-  return [...owned].filter((table) => !KEPT.has(table))
+  return [...owned].filter((table) => !kept.has(table))
 }
 
 /** Whether the purge of the organization sleeps now, between two passes. */
@@ -718,6 +723,24 @@ it("the delete of a repository keeps no row of the tables of ctxpipe that names 
 
   await deleteRepositoryWithCodesearchData({ orgId, repositoryId })
   expect(await rowsOf(repositoryId, ["public"])).toEqual({})
+})
+
+it("each table with rows of an organization is read by the deploy, or its rows go with a row that the deploy reads", () => {
+  const covered = new Set([
+    "organizations",
+    ...[...SEARCHED_TABLES, ...REFERENCE_TABLES, sessions].map((table) =>
+      getTableName(table),
+    ),
+  ])
+  for (let size = -1; size !== covered.size;) {
+    size = covered.size
+    for (const { table, parent, cascade } of columns)
+      if (cascade && parent && covered.has(parent)) covered.add(table)
+  }
+  expect(orgTables(new Set()).filter((table) => !covered.has(table))).toEqual([
+    // It stays on purpose for the retention period (ADR-084).
+    "audit_events",
+  ])
 })
 
 it("a deploy finds a deleted organization of which only an API key, a session or an old OAuth grant is left", async () => {

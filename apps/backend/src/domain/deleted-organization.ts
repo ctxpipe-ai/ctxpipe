@@ -59,12 +59,19 @@ const ORG_TABLES = [
  * than one organization (ADR-051). Such a newer grant has an id of its own,
  * and `oauth_grant_organizations` names its organizations.
  */
-const REFERENCE_TABLES = [
+export const REFERENCE_TABLES = [
   apikeys,
   oauthRefreshTokens,
   oauthAccessTokens,
   oauthConsents,
   oauthClients,
+]
+
+/** The tables whose `org_id` a deploy reads to find a deleted organization. */
+export const SEARCHED_TABLES = [
+  repositories,
+  workspaceSandboxGitTokens,
+  ...ORG_TABLES,
 ]
 
 /**
@@ -209,7 +216,7 @@ export async function deleteRowsOfDeletedOrg(orgId: string): Promise<boolean> {
  * app role.
  */
 export async function deletedOrgsWithRows(): Promise<string[]> {
-  const rows = [repositories, workspaceSandboxGitTokens, ...ORG_TABLES].map(
+  const rows = SEARCHED_TABLES.map(
     (table) => sql`select ${table.orgId} as org_id from ${table}`,
   )
   const grants = REFERENCE_TABLES.filter((table) => table !== apikeys).map(
