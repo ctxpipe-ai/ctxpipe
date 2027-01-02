@@ -91,7 +91,7 @@ const runsOfOrgs = () => sql`
  *
  * Returns true when it found something to delete. A step of a canceled run
  * goes on until its end and can write a row again, so the caller runs this
- * again later, until it finds nothing.
+ * again later, until two calls in a row find nothing.
  */
 export async function deleteRowsOfDeletedOrg(orgId: string): Promise<boolean> {
   if (await organizationExists(orgId))

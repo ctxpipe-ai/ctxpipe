@@ -179,6 +179,18 @@ function orgTables(): string[] {
   return [...owned].filter((table) => !KEPT.has(table))
 }
 
+/** Whether the purge of the organization sleeps now, between two passes. */
+const purgeSleeps = async (orgId: string) =>
+  (
+    await getSystemDb().execute(sql`
+      select 1 from openworkflow.step_attempts s
+      join openworkflow.workflow_runs r
+        on r.namespace_id = s.namespace_id and r.id = s.workflow_run_id
+      where r.workflow_name = 'knowledge-purge'
+        and r.input->>'orgId' = ${orgId}
+        and s.kind = 'sleep' and s.status = 'running'`)
+  ).rows.length > 0
+
 /** A workflow run of the organization that does not start before tomorrow. */
 const addRun = (
   orgId: string,
@@ -469,6 +481,21 @@ it("the purge keeps the row of a sandbox that starts at the delete, until it can
   expect(await deleteRowsOfDeletedOrg(orgId)).toBe(false)
 })
 
+it("a purge whose first pass crashed after its deletes still deletes a row that comes later", async () => {
+  const { orgId, mark } = await seedOrg()
+  await getSystemDb().delete(organizations).where(eq(organizations.id, orgId))
+  // The attempt that crashed: its deletes are done, its result is not stored.
+  await deleteRowsOfDeletedOrg(orgId)
+  await enqueueKnowledgePurge({ orgId, workspaceId: null })
+  await vi.waitFor(async () => expect(await purgeSleeps(orgId)).toBe(true), {
+    timeout: 20_000,
+    interval: 50,
+  })
+  await addRun(orgId, `late_${mark}`)
+  await purged(orgId)
+  expect(await leftOf(mark)).toEqual({})
+})
+
 it("a purge fails when the organization still gets new rows after the last pass", async () => {
   const orgId = `org_${randomUUID()}`
   await addRun(orgId, randomUUID())
@@ -476,14 +503,7 @@ it("a purge fails when the organization still gets new rows after the last pass"
   await vi.waitFor(
     async () => {
       // A new row after each pass, while the purge sleeps.
-      const asleep = await getSystemDb().execute(sql`
-        select 1 from openworkflow.step_attempts s
-        join openworkflow.workflow_runs r
-          on r.namespace_id = s.namespace_id and r.id = s.workflow_run_id
-        where r.workflow_name = 'knowledge-purge'
-          and r.input->>'orgId' = ${orgId}
-          and s.kind = 'sleep' and s.status = 'running'`)
-      if (asleep.rows.length > 0) {
+      if (await purgeSleeps(orgId)) {
         await addRun(orgId, randomUUID())
         await skipPurgeSleeps(orgId)
       }

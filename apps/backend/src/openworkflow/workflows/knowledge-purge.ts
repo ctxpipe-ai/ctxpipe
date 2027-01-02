@@ -162,16 +162,19 @@ const knowledgePurgeWorkflow = (version: string | undefined) =>
       // The state of the knowledge plane goes with the Workspace rows.
       // A step that was in progress at the cancel of its run can still write.
       // The longest one, an ingest shard, ends within an hour, so the delete
-      // runs again each hour until it finds nothing. When the last pass still
-      // finds a row, the run fails, and the run of the next day starts again.
+      // runs again each hour until two passes in a row find nothing. One is
+      // not enough: a pass that crashed after its deletes finds nothing at its
+      // retry. When the last pass still finds a row, the run fails, and the
+      // run of the next day starts again.
       if (input.workspaceId === null)
-        for (let pass = 1; ; pass++) {
+        for (let pass = 1, empty = 0; ; pass++) {
           const found = await step.run(
             { name: `delete-org-rows-${pass}`, retryPolicy },
             () => deleteRowsOfDeletedOrg(input.orgId),
           )
-          if (!found) break
-          if (pass >= 24)
+          empty = found ? 0 : empty + 1
+          if (empty === 2) break
+          if (found && pass >= 24)
             throw new Error(
               "One day after the delete, the organization still gets new rows",
             )
