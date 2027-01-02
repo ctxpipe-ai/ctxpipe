@@ -8,6 +8,7 @@ import {
   CodesearchHttpError,
   type CodesearchHttpOptions,
 } from "../../lib/codesearchError.js"
+import { DOCS_URL } from "../../lib/docs-url.js"
 import { publishedRepositoryCheckoutKey } from "../../models/repositories.js"
 import { log } from "../../observability/logger.js"
 import {
@@ -72,6 +73,8 @@ type CodeScope = {
   repositories: CodeRepository[]
   excluded: string[]
   skipped: SkippedRepository[]
+  /** Only when the Workspace has no linked repository to search. */
+  hint?: string
 }
 
 export type CodeResults<T> = {
@@ -81,7 +84,10 @@ export type CodeResults<T> = {
   truncated: boolean
   /** Offset of the next page in the merged results, or null at the end. */
   nextOffset: number | null
-  /** How to narrow the call when repositories are `over_limit`. */
+  /**
+   * Why there is nothing to search, or how to narrow the call when
+   * repositories are `over_limit`.
+   */
   hint?: string
 }
 
@@ -180,7 +186,18 @@ export async function resolveCodeScope(
     })
   }
 
-  const scope: CodeScope = { repositories: [], excluded: [], skipped: [] }
+  // An empty answer alone reads as "no match", and the agent searches again.
+  // A link whose source lost its access is not served, so it does not count.
+  const scope: CodeScope = {
+    repositories: [],
+    excluded: [],
+    skipped: [],
+    ...(inWorkspace.size === 0
+      ? {
+          hint: `This Workspace has no linked code repository that ctxpipe can search. To link one, a user opens Settings > Sources > Add repositories in the Workspace: ${DOCS_URL}/docs/workspaces/linked-repositories`,
+        }
+      : {}),
+  }
   for (const handle of inScope) {
     const repository = indexed.get(handle)
     if (excludedHandles.has(handle)) scope.excluded.push(handle)
@@ -583,6 +600,7 @@ function capped<T>(
     skipped,
     truncated: nextOffset !== null,
     nextOffset,
+    ...(scope.hint ? { hint: scope.hint } : {}),
   }
 }
 
