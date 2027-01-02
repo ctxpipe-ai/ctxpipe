@@ -813,14 +813,22 @@ async function createNativeHydrationFixture(
     // system that ignores case (macOS) keeps one file for two paths that
     // differ only in case.
     git("config", "core.ignorecase", "false")
+    // Git reads each body from this file and gets no stdin: on macOS, a
+    // `git hash-object --stdin` sometimes waited forever for the end of it.
+    const bodyFile = join(directory, ".git", "fixture-body")
     for (const file of staged) {
       mkdirSync(dirname(join(directory, file.path)), { recursive: true })
       writeFileSync(join(directory, file.path), file.body)
-      const blob = execFileSync("git", ["hash-object", "-w", "--stdin"], {
-        cwd: directory,
-        input: file.body,
-        encoding: "utf8",
-      }).trim()
+      writeFileSync(bodyFile, file.body)
+      const blob = execFileSync(
+        "git",
+        ["hash-object", "-w", "--no-filters", bodyFile],
+        {
+          cwd: directory,
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "pipe"],
+        },
+      ).trim()
       git(
         "update-index",
         "--add",
