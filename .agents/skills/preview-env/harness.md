@@ -14,7 +14,7 @@ curl -fsS "$BASE_URL/.status"
 
 Body must be JSON with `status` equal to `"ok"`. Cloudflare Access protects `/.status` on `preview` and `aws`: there the `validateTarget` step below checks it.
 
-`preview` only: from `apps/backend` of a `main` checkout, run `validateTarget` under `factory preview access`, as [reach a preview with no person](SKILL.md#reach-a-preview-with-no-person-temporary) shows (`--no-mcp-read`). It checks `/.status` too. A failed check is a harness FAIL. A 502 means that the preview is not up: run `factory preview up <N>`, then wake again. An AWS preview does not sleep: its worker and codesearch run until the preview goes.
+`preview` only: from `apps/backend` of a `main` checkout, run `validateTarget`, as [reach a preview with no person](SKILL.md#reach-a-preview-with-no-person) shows (`--no-mcp-read`). It checks `/.status` too. A failed check is a harness FAIL. A 502 means that the preview is not up: run `factory preview up <N>`, then wake again. An AWS preview does not sleep: its worker and codesearch run until the preview goes.
 
 `local` only: Docker infra and codesearch are up (`pnpm dev:infra`, `pnpm dev`); a missing codesearch container is a harness FAIL when the run includes `hydrate`, `graph`, `chat`, `files-publish`, `connectors`, or `resilience`. Trace export is on ([local trace export](run-setup.md#local-trace-export)): send `curl -fsS -H "x-request-id: pe-{run-id}-wake" "$BASE_URL/.status"`, then find `SpanAttributes['request.id'] = 'pe-{run-id}-wake'` in HyperDX under `local-<name>` within a minute. No span is a harness FAIL.
 
@@ -40,15 +40,8 @@ Any driver works (Cursor computer use, T3 Code preview tools, Playwright, anothe
 - Click visible labels: `Home`, `Connectors`, `Files`, `Graph`, `Settings`, `Create PR`, `Show PR`, `Try again`, and the sidebar **+** (`aria-label` "Add Workspace").
 - Record only the area's working path. Split recordings if setup sits between flows.
 - Use one desktop viewport unless the prompt names mobile.
-- `preview` and `aws` without WARP: never add the Access service-token headers in the browser. A header that a route handler adds also goes to each redirect, for example to a provider OAuth page. Instead, send one request with the service token to `BASE_URL`, and write its response headers to a private temporary file, never to stdout. On `preview`:
-
-  ```sh
-  headers=$(mktemp)
-  factory preview access -- sh -c 'printf "CF-Access-Client-Id: %s\nCF-Access-Client-Secret: %s\n" \
-    "$CF_ACCESS_CLIENT_ID" "$CF_ACCESS_CLIENT_SECRET" | curl -fsS -o /dev/null -D "$0" -H @- "$1/"' "$headers" "$BASE_URL"
-  ```
-
-  Add its `CF_Authorization` cookie to the context for the `BASE_URL` host only, then delete the file. If the response sets no such cookie, use WARP.
+- `preview`: run the browser without the WARP client of the host, as [reach a preview with no person](SKILL.md#reach-a-preview-with-no-person) says.
+- `aws` without WARP: never add the Access service-token headers in the browser. A header that a route handler adds also goes to each redirect, for example to a provider OAuth page. Instead, send one request with the service token to `BASE_URL`, and write its response headers to a private temporary file (`headers=$(mktemp)`, then `-D "$headers"`), never to stdout. Add its `CF_Authorization` cookie to the context for the `BASE_URL` host only, then delete the file. If the response sets no such cookie, use WARP.
 
 ## Flow failure
 
