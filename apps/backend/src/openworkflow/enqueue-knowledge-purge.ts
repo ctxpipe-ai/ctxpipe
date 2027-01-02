@@ -23,8 +23,10 @@ export async function enqueueKnowledgePurge(scope: PurgeScope): Promise<void> {
  * again. With no such organization it queues nothing. A failure of one does
  * not stop the others.
  */
-export async function queueDeletedOrgPurges(): Promise<void> {
-  for (const orgId of await deletedOrgsWithRows())
+export async function queueDeletedOrgPurges(
+  find: () => Promise<string[]> = deletedOrgsWithRows,
+): Promise<void> {
+  for (const orgId of await find())
     try {
       await enqueueKnowledgePurge({ orgId, workspaceId: null })
     } catch (error) {

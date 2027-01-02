@@ -37,12 +37,15 @@ import {
   saveConversationTurnChanges,
 } from "../models/conversation-turn-changes.js"
 import { deleteWorkspace } from "../models/workspaces.js"
-import { enqueueKnowledgePurge } from "../openworkflow/enqueue-knowledge-purge.js"
+import {
+  enqueueKnowledgePurge,
+  queueDeletedOrgPurges,
+} from "../openworkflow/enqueue-knowledge-purge.js"
 import { openWorkflowNamespaceId } from "../openworkflow/namespace.js"
 import { connectOpenWorkflowBackend } from "../openworkflow/storable-backend.js"
 import { knowledgePurge } from "../openworkflow/workflows/knowledge-purge.js"
 import { asOwner } from "../test/as-owner.js"
-import { skipPurgeSleeps } from "../test/purge-sleeps.js"
+import { passHourAfterCancel, skipPurgeSleeps } from "../test/purge-sleeps.js"
 import {
   deletedOrgsWithRows,
   deleteRowsOfDeletedOrg,
@@ -386,20 +389,17 @@ it("the delete of an organization keeps no row of it in any table, and changes n
     .values(
       [deleted, other].map(({ orgId }) => ({ grantId, organizationId: orgId })),
     )
-  // A run of another namespace, as in a copy of the database.
-  await addRun(deleted.orgId, `other_${deleted.mark}`, {
-    namespace: "other",
-    status: "running",
-  })
   const before = await rowsOf(other.mark)
 
   await deleteOrganization(deleted.orgId)
-  // The first pass ended. A step that was in progress then writes a row, and
-  // a turn that was in progress queues a run.
-  await vi.waitFor(async () => expect(await leftOf(deleted.mark)).toEqual({}), {
-    timeout: 60_000,
-    interval: 200,
-  })
+  await vi.waitFor(
+    async () => {
+      await skipPurgeSleeps(deleted.orgId)
+      expect(await leftOf(deleted.mark)).toEqual({})
+    },
+    { timeout: 60_000, interval: 200 },
+  )
+  // A late step writes a row, and a late turn queues a run.
   await saveConversationSync({
     orgId: deleted.orgId,
     conversationId: `conversations_${deleted.mark}`,
@@ -421,6 +421,37 @@ it("the delete of an organization keeps no row of it in any table, and changes n
   ])
 })
 
+it("the purge waits one hour for a run that was active, in each namespace, before it deletes a row", async () => {
+  const { orgId, mark } = await seedOrg()
+  const run = `other_${mark}`
+  await addRun(orgId, run, { namespace: "other", status: "running" })
+  await getSystemDb().delete(organizations).where(eq(organizations.id, orgId))
+
+  expect(await deleteRowsOfDeletedOrg(orgId)).toBe(true)
+  const left = await rowsOf(mark)
+  // The access is cut at once.
+  expect(left["public.workspace_sandbox_git_tokens"]).toBeUndefined()
+  expect(left["public.workspace_sandbox_instances"]).toBeUndefined()
+  expect(left["public.workspaces"]).toHaveLength(1)
+  expect(
+    left["openworkflow.workflow_runs"]?.find((row) => row.includes(run)),
+  ).toContain("canceled")
+
+  // The step of the run that was in progress still writes a row.
+  await saveConversationSync({
+    orgId,
+    conversationId: `conversations_${mark}`,
+    sync,
+  })
+  expect(await deleteRowsOfDeletedOrg(orgId)).toBe(true)
+  expect((await rowsOf(mark))["public.workspaces"]).toHaveLength(1)
+
+  await passHourAfterCancel(orgId)
+  expect(await deleteRowsOfDeletedOrg(orgId)).toBe(true)
+  expect(await leftOf(mark)).toEqual({})
+  expect(await deleteRowsOfDeletedOrg(orgId)).toBe(false)
+})
+
 it("the purge keeps the row of a sandbox that starts at the delete, until it can destroy the sandbox", async () => {
   const { orgId, mark } = await seedOrg()
   const id = `workspace_sandbox_instances_${mark}`
@@ -440,6 +471,7 @@ it("the purge keeps the row of a sandbox that starts at the delete, until it can
   await expect(deleteRowsOfDeletedOrg(orgId)).rejects.toThrow("is left")
   expect(await sandboxes()).toHaveLength(1)
 
+  await passHourAfterCancel(orgId)
   // The reservation is old. Another start records its row after the sweep:
   // the sweep does not see it, because its transaction is still open.
   await setHeartbeat(new Date(0))
@@ -486,6 +518,9 @@ it("a purge whose first pass crashed after its deletes still deletes a row that 
   await getSystemDb().delete(organizations).where(eq(organizations.id, orgId))
   // The attempt that crashed: its deletes are done, its result is not stored.
   await deleteRowsOfDeletedOrg(orgId)
+  await passHourAfterCancel(orgId)
+  await deleteRowsOfDeletedOrg(orgId)
+  expect(await leftOf(mark)).toEqual({})
   await enqueueKnowledgePurge({ orgId, workspaceId: null })
   await vi.waitFor(async () => expect(await purgeSleeps(orgId)).toBe(true), {
     timeout: 20_000,
@@ -522,18 +557,25 @@ it("a deploy purges the rows of an organization that no longer exists, and a sec
   expect(await leftOf(gone.mark)).not.toEqual({})
   const before = await rowsOf(live.mark)
 
-  const found = await asDeploy(deletedOrgsWithRows)
-  expect(found).toContain(gone.orgId)
-  expect(found).not.toContain(live.orgId)
-  // As `queueDeletedOrgPurges`, but only for this organization: other test
-  // files can have rows of an organization that has no row.
-  await enqueueKnowledgePurge({ orgId: gone.orgId, workspaceId: null })
+  // Only these two: other test files can have rows of an organization that
+  // has no row.
+  const deploy = () =>
+    asDeploy(() =>
+      queueDeletedOrgPurges(async () =>
+        (await deletedOrgsWithRows()).filter((id) =>
+          [gone.orgId, live.orgId].includes(id),
+        ),
+      ),
+    )
+  await deploy()
+  expect(await purgesOf(gone.orgId)).toHaveLength(1)
   await purged(gone.orgId)
-
   expect(await leftOf(gone.mark)).toEqual({})
+
+  await deploy()
+  expect(await purgesOf(gone.orgId)).toEqual(["completed"])
   expect(await purgesOf(live.orgId)).toEqual([])
   expect(await rowsOf(live.mark)).toEqual(before)
-  expect(await asDeploy(deletedOrgsWithRows)).not.toContain(gone.orgId)
 })
 
 it("the delete of a Workspace keeps no row that names it, and no change record of its chats", async () => {

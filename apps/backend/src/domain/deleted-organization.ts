@@ -84,8 +84,9 @@ const runsOfOrgs = () => sql`
  * 2. It revokes the GitHub tokens and destroys the sandboxes. Their rows are
  *    the only record of them, so a sandbox that is left stops the delete,
  *    and only the sweep deletes the row of a token that is still valid.
- * 3. It deletes the repositories, and then the rows of {@link ORG_TABLES}.
- * 4. It deletes the workflow runs: their inputs and step outputs hold content.
+ * 3. It stops here while a run was canceled less than one hour ago.
+ * 4. It deletes the repositories, and then the rows of {@link ORG_TABLES}.
+ * 5. It deletes the workflow runs: their inputs and step outputs hold content.
  *
  * The audit log and the runs of the operator jobs stay: they hold ids only.
  *
@@ -106,8 +107,14 @@ export async function deleteRowsOfDeletedOrg(orgId: string): Promise<boolean> {
     where ${runsOfOrgs()} and input->>'orgId' = ${orgId}
       and status in ('pending', 'running', 'sleeping')
   `)
-  const runs = await db.execute<{ namespace: string; id: string }>(sql`
-    select namespace_id as namespace, id from openworkflow.workflow_runs
+  const runs = await db.execute<{
+    namespace: string
+    id: string
+    recent: boolean
+  }>(sql`
+    select namespace_id as namespace, id,
+      status = 'canceled' and finished_at > now() - interval '1 hour' as recent
+    from openworkflow.workflow_runs
     where ${runsOfOrgs()} and input->>'orgId' = ${orgId}
   `)
 
@@ -130,6 +137,10 @@ export async function deleteRowsOfDeletedOrg(orgId: string): Promise<boolean> {
     await sweepConversationSandboxes(orgId)
   if (nextSweepAt)
     throw new Error("A sandbox or a GitHub token of the organization is left")
+
+  // A step that was in progress at the cancel ends within an hour. Until then
+  // no row goes: the caller runs this again.
+  if (runs.rows.some((run) => run.recent)) return true
 
   let found =
     runs.rows.length + sandboxes + (await deleteOrgRepositories(orgId))

@@ -3,11 +3,22 @@ import { sql } from "drizzle-orm"
 import { getSystemDb } from "../db/client.js"
 import { openWorkflowNamespaceId } from "../openworkflow/namespace.js"
 
+/** One hour passes for the canceled runs of the org. */
+export async function passHourAfterCancel(orgId: string): Promise<void> {
+  await getSystemDb().execute(sql`
+    update openworkflow.workflow_runs
+    set finished_at = finished_at - interval '1 hour'
+    where status = 'canceled' and workflow_name <> 'knowledge-purge'
+      and input->>'orgId' = ${orgId}
+  `)
+}
+
 /**
  * Ends each sleep of the purge runs of the org now, as a clock that runs
  * fast: the sleep step and the parked run.
  */
 export async function skipPurgeSleeps(orgId: string): Promise<void> {
+  await passHourAfterCancel(orgId)
   const runs = sql`select id from openworkflow.workflow_runs
     where namespace_id = ${openWorkflowNamespaceId()}
       and workflow_name = 'knowledge-purge' and input->>'orgId' = ${orgId}`
