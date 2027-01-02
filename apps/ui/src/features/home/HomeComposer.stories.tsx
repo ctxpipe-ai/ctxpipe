@@ -1,5 +1,6 @@
-import { expect, userEvent, within } from "storybook/test"
+import { expect, userEvent, waitFor, within } from "storybook/test"
 
+import { chatAiNotice } from "@/features/chat/chat-ai-notice"
 import {
   docsWorkspace,
   docsWorkspaceDetail,
@@ -67,5 +68,8 @@ export const NoWorkspaces = meta.story({
   args: {
     workspaces: [],
     selected: null,
+  },
+  play: async ({ canvas }) => {
+    await waitFor(() => expect(canvas.getByText(chatAiNotice)).toBeVisible())
   },
 })

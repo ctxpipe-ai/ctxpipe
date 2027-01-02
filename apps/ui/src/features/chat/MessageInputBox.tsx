@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/Button"
 import type { ChatStatus } from "@/features/chat/types"
 import { cn } from "@/lib/utils"
 
+import { chatAiNotice } from "./chat-ai-notice"
 import { chatColumnClassName } from "./chat-column"
 import { readChatDraft, writeChatDraft } from "./chat-draft"
 
@@ -28,7 +29,8 @@ type PromptSuggestion = { label: string; prompt: string }
 /**
  * The composer of a chat: the user writes a message and sends it, or stops
  * the turn that runs. The `thread` layout docks it below a conversation; the
- * `empty` layout is the large composer of a new chat, with example prompts.
+ * `empty` layout is the large composer of a new chat, with example prompts and
+ * a line that says that an AI agent answers.
  * With a `draftKey`, unsent text stays when the user goes to another page.
  */
 export function MessageInputBox(props: {
@@ -127,6 +129,11 @@ export function MessageInputBox(props: {
           </PromptInputFooter>
         </PromptInput>
       </div>
+      {layout === "empty" ? (
+        <p className="mt-pair type-body text-balance text-muted-foreground">
+          {chatAiNotice}
+        </p>
+      ) : null}
       {suggestions && suggestions.length > 0 ? (
         <MessageInputSuggestions
           suggestions={suggestions}
