@@ -68,4 +68,7 @@ export const NoWorkspaces = meta.story({
     workspaces: [],
     selected: null,
   },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText(/\bAI agent\b/)).toBeVisible()
+  },
 })
