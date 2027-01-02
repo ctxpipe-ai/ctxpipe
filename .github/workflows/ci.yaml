@@ -1546,8 +1546,9 @@ jobs:
         env:
           DATABASE_URL: postgresql://ctxpipe:ctxpipe@localhost:5432/postgres
         run: bash scripts/ci-migrate.sh
-      - name: Isolation tests as ctxpipe_app
+      - name: Isolation and deletion tests as ctxpipe_app
         env:
+          AUTH_SECRET: ci-auth-secret-must-be-at-least-32-chars
           DATABASE_URL: postgresql://ctxpipe:ctxpipe@localhost:5432/ctxpipe_migrate_fresh
           DATABASE_APP_PASSWORD: ctxpipe
         working-directory: apps/backend
@@ -1555,7 +1556,7 @@ jobs:
           # The one migrate entry point on a database that drizzle-kit migrated.
           pnpm exec tsx src/db/migrate.ts
           DATABASE_URL=postgresql://ctxpipe_app:ctxpipe@localhost:5432/ctxpipe_migrate_fresh \
-            pnpm exec vitest run src/db/rls-isolation.test.ts src/db/job-history-isolation.integration.test.ts src/db/org-policy-catalog.integration.test.ts
+            pnpm exec vitest run src/db/rls-isolation.test.ts src/db/job-history-isolation.integration.test.ts src/db/org-policy-catalog.integration.test.ts src/domain/deleted-organization.integration.test.ts
 
   upgrade-from-previous-release:
     # The minor upgrade promise (CTX-748): a database of the previous release,
