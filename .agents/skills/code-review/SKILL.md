@@ -102,7 +102,7 @@ An artifact that a repo rule or a CI check requires is in scope of each spec, al
 - It breaks the GitHub environment rules of `AGENTS.md`: `Production` and `Preview` share a credential, or a check that calls an outside service does not use `workbench`.
 - It lets one organization read or change the data of another organization, or it skips an auth check.
 - It trusts data that a less trusted writer can make (PR code, a fork, an artifact found by name, a model answer) for a decision that needs trust.
-- It sends a secret, a customer identifier, or private data to a public artifact, a log, a PR comment, or an outside provider (_Customer privacy_ in `AGENTS.md`).
+- It sends a secret, a customer identifier, or private data to a public artifact, a log (but see "Internal ids in private logs" below), a PR comment, or an outside provider (_Customer privacy_ in `AGENTS.md`).
 - It runs new code at install, at check listing, or at check discovery.
 - In a dependency hunk, it moves a dependency to a source or a ref that a less trusted writer controls: a git, tarball or other registry source, a tag or branch in place of a commit, an image tag with no digest where the old line had one, or a new exception to the release-age or build-script rules of `pnpm-workspace.yaml`. A lockfile entry that adds an install script runs new code at install. A new bin entry is a finding only when its name shadows a command. That is a system command, or a command that a package script, a hook, a CI step or the factory runs. pnpm puts `node_modules/.bin` first on the PATH of each script, so such a bin runs in place of that command. Any other bin runs only when someone calls it by its name.
 
@@ -126,6 +126,10 @@ A line of `## Decisions` closes a Security finding when the CTO's words say that
 A check that `factory check` runs on the agent host is not a CI job. Branch code on that host already runs as the user of the login keychain. It can read each key that the host gives that user with no prompt. A local check can give such a key to the code of the checkout on that host. When the provider caps the spend of that key and limits it to a test scope, the check keeps the same trust. It is not a finding. Examples are a model key for evals and the org key of a local test stack.
 
 These are still findings: a key with no cap at the provider, a production key, and customer data. A CI job that gives a credential to PR code is a finding too.
+
+**Internal ids in private logs.** For each critic: an internal id or a count in our private logs and telemetry is not a finding. The CTO's words are the two quotes: "Yes, ids are fine in private logs (Recommended)" (CTO, 2027-01-02), the option that the CTO chose, and its text, "our private logs and telemetry may hold internal ids (of an organisation, a repository, a Workspace, a user) and counts; they never hold content, names, email addresses or secrets."
+
+The rest of this rule only says that the checks above stay. The rule covers private logs and telemetry only. An id in a public text, in an error answer or in a log that the product shows to its users is still a finding. An id that a change sends to a new outside provider is still a finding. So is content, a name, an email address or a secret in any log.
 
 **Simplicity critic.** Apply each rule of [`.agents/skills/simplicity-audit/REVIEW-BRIEF.md`](../simplicity-audit/REVIEW-BRIEF.md) to the diff, and report in the shape of that brief. Spec-match is not a defense.
 
