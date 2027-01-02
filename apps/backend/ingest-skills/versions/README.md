@@ -7,6 +7,7 @@ Each file `<name>.md` in this folder is a version marker. The re-ingestion versi
 - Add one marker when your change can change the knowledge that ingestion writes: a new or removed skill folder, a changed skill instruction, a changed schema, or a script change that changes what a skill finds or writes.
 - Do not add a marker for a change that keeps the output the same: speed, format, lint, comments, or tests.
 - Name the marker after your issue, for example `ctx-1531.md`. Use lowercase letters, digits, and hyphens. In the file, write one sentence that says what knowledge changes.
+- Name the eval result of the change in the pull request, in the line `Eval:` ([the forms and the threshold](../../evals/README.md#a-change-of-a-model-or-an-ingestion-prompt-names-its-eval-result)).
 - Do not edit or remove a marker that is on `main`. A changed name changes the version.
 
 ## How the version is calculated
