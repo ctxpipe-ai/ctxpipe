@@ -129,7 +129,7 @@ These are still findings: a key with no cap at the provider, a production key, a
 
 **Internal ids in private logs.** For each critic: an internal id or a count in our private logs and telemetry is not a finding. The CTO's words are the two quotes: "Yes, ids are fine in private logs (Recommended)" (CTO, 2027-01-02), the option that the CTO chose, and its text, "our private logs and telemetry may hold internal ids (of an organisation, a repository, a Workspace, a user) and counts; they never hold content, names, email addresses or secrets."
 
-The rest of this rule only says that the checks above stay. The rule covers private logs and telemetry only. An id in a public text, in an error answer or in a log that the product shows to its users is still a finding. An id that a change sends to a new outside provider is still a finding. So is content, a name, an email address or a secret in any log.
+The rest of this rule only says that the checks above stay. An id in a public text, in a CI job log of this public repository, in an error answer or in a log that the product shows to its users is still a finding. An id that a change sends to a new outside provider is still a finding. So is content, a name, an email address or a secret in any log. The prompt text in HyperDX spans stays as [ADR-061](../../../.ai/memory/decisions/ADR-061-hosted-ctxpipe-on-aws-behind-cloudflare.md), decision 25, permits.
 
 **Simplicity critic.** Apply each rule of [`.agents/skills/simplicity-audit/REVIEW-BRIEF.md`](../simplicity-audit/REVIEW-BRIEF.md) to the diff, and report in the shape of that brief. Spec-match is not a defense.
 
