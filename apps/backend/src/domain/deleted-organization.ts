@@ -24,8 +24,7 @@ import {
   workspaces,
   workspaceSandboxGitTokens,
 } from "../db/schema/workspaces.js"
-import { openWorkflowNamespaceId } from "../openworkflow/namespace.js"
-import { cancelRun } from "../openworkflow/run-ended.js"
+import { listSandboxInstances } from "../models/workspace-sandboxes.js"
 import { organizationExists } from "./organization-admin.js"
 import { deleteOrgRepositories } from "./repositoryDeletion.js"
 import { sweepConversationSandboxes } from "./workspaces/conversation-sandbox-lifecycle.js"
@@ -99,17 +98,18 @@ export async function deleteRowsOfDeletedOrg(orgId: string): Promise<boolean> {
     throw new Error("The organization exists: its rows stay")
   const db = getSystemDb()
 
-  const runs = await db.execute<{
-    namespace: string
-    id: string
-    active: boolean
-  }>(sql`
-    select namespace_id as namespace, id, namespace_id = ${openWorkflowNamespaceId()}
-      and status in ('pending', 'running', 'sleeping') as active
-    from openworkflow.workflow_runs
+  // As the cancel of OpenWorkflow, which reaches only its own namespace.
+  await db.execute(sql`
+    update openworkflow.workflow_runs
+    set status = 'canceled', worker_id = null, available_at = null,
+      finished_at = now(), updated_at = now()
+    where ${runsOfOrgs()} and input->>'orgId' = ${orgId}
+      and status in ('pending', 'running', 'sleeping')
+  `)
+  const runs = await db.execute<{ namespace: string; id: string }>(sql`
+    select namespace_id as namespace, id from openworkflow.workflow_runs
     where ${runsOfOrgs()} and input->>'orgId' = ${orgId}
   `)
-  for (const run of runs.rows) if (run.active) await cancelRun(run.id)
 
   // An expired token needs no revoke. Its row must not stop the delete, also
   // when the key that encrypted it changed.
@@ -134,6 +134,15 @@ export async function deleteRowsOfDeletedOrg(orgId: string): Promise<boolean> {
   let found =
     runs.rows.length + sandboxes + (await deleteOrgRepositories(orgId))
   await withOrgDbContext(orgId, async (tx) => {
+    // The sandbox rows go with the Workspaces. The lock holds back a new one,
+    // and a sandbox that a start recorded after the sweep stops the delete.
+    await tx
+      .select({ id: workspaces.id })
+      .from(workspaces)
+      .where(eq(workspaces.orgId, orgId))
+      .for("update")
+    if ((await listSandboxInstances({})).length > 0)
+      throw new Error("A sandbox of the organization is left")
     for (const table of ORG_TABLES)
       found +=
         (await tx.delete(table).where(eq(table.orgId, orgId))).rowCount ?? 0
@@ -188,7 +197,7 @@ export async function deletedOrgsWithRows(): Promise<string[]> {
       select input->>'orgId' from openworkflow.workflow_runs
       where ${runsOfOrgs()}
     ) as found
-    where org_id is not null and not exists (
+    where org_id <> '' and not exists (
       select 1 from ${organizations} where ${organizations.id} = found.org_id
     ) and not exists (
       select 1 from ${users} where ${users.id} = found.org_id

@@ -8,6 +8,7 @@ import { http, HttpResponse, passthrough } from "msw"
 import { setupServer } from "msw/node"
 import { OpenWorkflow } from "openworkflow"
 import type { BackendPostgres } from "openworkflow/postgres"
+import pg from "pg"
 import { afterAll, beforeAll, expect, it, vi } from "vitest"
 
 import { withOrgIdContext } from "../auth/withAuth.js"
@@ -25,7 +26,10 @@ import {
 import { confluenceSyncTargets } from "../db/schema/confluenceSyncTargets.js"
 import { oauthGrantOrganizations } from "../db/schema/oauth_grant_organizations.js"
 import { workspaceMergeWaiters } from "../db/schema/sandbox-locks.js"
-import { orgFirstWorkspaces } from "../db/schema/workspaces.js"
+import {
+  orgFirstWorkspaces,
+  workspaceSandboxInstances,
+} from "../db/schema/workspaces.js"
 import {
   listConversationSyncs,
   listConversationTurnChanges,
@@ -39,7 +43,10 @@ import { connectOpenWorkflowBackend } from "../openworkflow/storable-backend.js"
 import { knowledgePurge } from "../openworkflow/workflows/knowledge-purge.js"
 import { asOwner } from "../test/as-owner.js"
 import { skipPurgeSleeps } from "../test/purge-sleeps.js"
-import { deletedOrgsWithRows } from "./deleted-organization.js"
+import {
+  deletedOrgsWithRows,
+  deleteRowsOfDeletedOrg,
+} from "./deleted-organization.js"
 import { deleteOrganization } from "./organization-admin.js"
 import { deleteRepositoryWithCodesearchData } from "./repositoryDeletion.js"
 import { takeWorkspaceMergeLease } from "./workspaces/merge-lease.js"
@@ -172,6 +179,22 @@ function orgTables(): string[] {
   return [...owned].filter((table) => !KEPT.has(table))
 }
 
+/** A workflow run of the organization that does not start before tomorrow. */
+const addRun = (
+  orgId: string,
+  run: string,
+  {
+    namespace = openWorkflowNamespaceId(),
+    workflow = "repository-index",
+    status = "pending",
+  } = {},
+) =>
+  getSystemDb().execute(sql`
+    insert into openworkflow.workflow_runs
+      (namespace_id, id, workflow_name, status, config, input, attempts, available_at, created_at, updated_at)
+    values (${namespace}, ${run}, ${workflow}, ${status}, '{}',
+      ${JSON.stringify({ orgId })}::jsonb, 0, now() + interval '1 day', now(), now())`)
+
 /** An organization with a row in each table, and with workflow runs. */
 async function seedOrg() {
   const mark = randomUUID().replaceAll("-", "")
@@ -185,6 +208,10 @@ async function seedOrg() {
     "apikeys.config_id": "'organization'",
     "oauth_client_resources.resource_id": quote(resourceId),
     "workspace_sandbox_git_tokens.minted_at": "'2026-01-01'",
+    "workspace_sandbox_instances.kind": "'chat'",
+    "workspace_sandbox_instances.state": "'live'",
+    // Not a start that is in flight.
+    "workspace_sandbox_instances.last_heartbeat_at": "'2026-01-01'",
     "workspaces.slug": quote(mark),
   }
   const tables = orgTables()
@@ -239,11 +266,7 @@ async function seedOrg() {
     ["completed", "admin.delete-organization"],
   ]) {
     const run = `${workflow}_${status}_${mark}`
-    await getSystemDb().execute(sql`
-      insert into openworkflow.workflow_runs
-        (namespace_id, id, workflow_name, status, config, input, attempts, available_at, created_at, updated_at)
-      values (${openWorkflowNamespaceId()}, ${run}, ${workflow}, ${status}, '{}',
-        ${JSON.stringify({ orgId })}::jsonb, 0, now() + interval '1 day', now(), now())`)
+    await addRun(orgId, run, { workflow, status })
     if (workflow === "repository-index")
       await getSystemDb().execute(sql`
       insert into openworkflow.step_attempts
@@ -313,14 +336,6 @@ const purged = (orgId: string) =>
     { timeout: 60_000, interval: 200 },
   )
 
-/** A workflow run of the organization that did not start yet. */
-const addRun = (orgId: string, run: string, namespace: string) =>
-  getSystemDb().execute(sql`
-    insert into openworkflow.workflow_runs
-      (namespace_id, id, workflow_name, status, config, input, attempts, available_at, created_at, updated_at)
-    values (${namespace}, ${run}, 'repository-index', 'pending', '{}',
-      ${JSON.stringify({ orgId })}::jsonb, 0, now() + interval '1 day', now(), now())`)
-
 /** The deploy uses the owner URL: row-level security hides the rows from the app role. */
 async function asDeploy<T>(run: () => Promise<T>): Promise<T> {
   const appUrl = process.env.DATABASE_URL ?? ""
@@ -360,7 +375,7 @@ it("the delete of an organization keeps no row of it in any table, and changes n
       [deleted, other].map(({ orgId }) => ({ grantId, organizationId: orgId })),
     )
   // A run of another namespace, as in a copy of the database.
-  await addRun(deleted.orgId, `other_${deleted.mark}`, "other")
+  await addRun(deleted.orgId, `other_${deleted.mark}`, { namespace: "other" })
   const before = await rowsOf(other.mark)
 
   await deleteOrganization(deleted.orgId)
@@ -375,7 +390,7 @@ it("the delete of an organization keeps no row of it in any table, and changes n
     conversationId: `conversations_${deleted.mark}`,
     sync,
   })
-  await addRun(deleted.orgId, `late_${deleted.mark}`, openWorkflowNamespaceId())
+  await addRun(deleted.orgId, `late_${deleted.mark}`)
   await purged(deleted.orgId)
 
   expect(await leftOf(deleted.mark)).toEqual({})
@@ -389,6 +404,90 @@ it("the delete of an organization keeps no row of it in any table, and changes n
     "public.oauth_consents",
     "public.oauth_grant_organizations",
   ])
+})
+
+it("the purge keeps the row of a sandbox that starts at the delete, until it can destroy the sandbox", async () => {
+  const { orgId, mark } = await seedOrg()
+  const id = `workspace_sandbox_instances_${mark}`
+  await getSystemDb().delete(organizations).where(eq(organizations.id, orgId))
+  const setHeartbeat = (lastHeartbeatAt: Date) =>
+    withOrgDbContext(orgId, (db) =>
+      db
+        .update(workspaceSandboxInstances)
+        .set({ lastHeartbeatAt })
+        .where(eq(workspaceSandboxInstances.id, id)),
+    )
+  const sandboxes = async () =>
+    (await rowsOf(mark))["public.workspace_sandbox_instances"] ?? []
+
+  // The start reserved its row, and it did not record its sandbox yet.
+  await setHeartbeat(new Date())
+  await expect(deleteRowsOfDeletedOrg(orgId)).rejects.toThrow("is left")
+  expect(await sandboxes()).toHaveLength(1)
+
+  // The reservation is old. Another start records its row after the sweep:
+  // the sweep does not see it, because its transaction is still open.
+  await setHeartbeat(new Date(0))
+  const start = new pg.Client({
+    connectionString: ownerUrlForMigrate(process.env.DATABASE_URL ?? ""),
+  })
+  await start.connect()
+  try {
+    await start.query("begin")
+    await start.query(
+      `insert into workspace_sandbox_instances
+         (id, kind, org_id, workspace_id, state, last_heartbeat_at)
+       values ($1, 'chat', $2, $3, 'live', '2026-01-01')`,
+      [`late_${mark}`, orgId, `workspaces_${mark}`],
+    )
+    const purge = expect(deleteRowsOfDeletedOrg(orgId)).rejects.toThrow(
+      "A sandbox of the organization is left",
+    )
+    await vi.waitFor(
+      async () =>
+        expect(
+          await asOwner(
+            `select 1 from pg_stat_activity
+             where datname = current_database() and wait_event_type = 'Lock'
+               and query like '%"workspaces"%for update%'`,
+          ),
+        ).toHaveLength(1),
+      { timeout: 10_000, interval: 50 },
+    )
+    await start.query("commit")
+    await purge
+  } finally {
+    await start.end()
+  }
+  expect(await sandboxes()).toHaveLength(1)
+
+  expect(await deleteRowsOfDeletedOrg(orgId)).toBe(true)
+  expect(await leftOf(mark)).toEqual({})
+  expect(await deleteRowsOfDeletedOrg(orgId)).toBe(false)
+})
+
+it("a purge fails when the organization still gets new rows after the last pass", async () => {
+  const orgId = `org_${randomUUID()}`
+  await addRun(orgId, randomUUID())
+  await enqueueKnowledgePurge({ orgId, workspaceId: null })
+  await vi.waitFor(
+    async () => {
+      // A new row after each pass, while the purge sleeps.
+      const asleep = await getSystemDb().execute(sql`
+        select 1 from openworkflow.step_attempts s
+        join openworkflow.workflow_runs r
+          on r.namespace_id = s.namespace_id and r.id = s.workflow_run_id
+        where r.workflow_name = 'knowledge-purge'
+          and r.input->>'orgId' = ${orgId}
+          and s.kind = 'sleep' and s.status = 'running'`)
+      if (asleep.rows.length > 0) {
+        await addRun(orgId, randomUUID())
+        await skipPurgeSleeps(orgId)
+      }
+      expect(await purgesOf(orgId)).toEqual(["failed"])
+    },
+    { timeout: 60_000, interval: 50 },
+  )
 })
 
 it("a deploy purges the rows of an organization that no longer exists, and a second deploy finds nothing to purge", async () => {
@@ -521,12 +620,34 @@ it("a deploy finds a deleted organization of which only an API key, a session or
     ...at,
   })
 
+  // A newer grant, a personal key of a user who is deleted, and no value.
+  const ofNewGrant = `ogr_${randomUUID()}`
+  const ofPersonalKey = `user_${randomUUID()}`
+  const ofNothing = `client_${randomUUID()}`
+  for (const [id, referenceId] of [
+    [ofNewGrant, ofNewGrant],
+    [ofNothing, ""],
+  ] as const)
+    await db
+      .insert(oauthClients)
+      .values({ id, clientId: id, referenceId, redirectUris: [], ...at })
+  await db.insert(apikeys).values({
+    id: ofPersonalKey,
+    configId: "default",
+    referenceId: ofPersonalKey,
+    key: ofPersonalKey,
+    ...at,
+  })
+
   const found = await asDeploy(deletedOrgsWithRows)
   expect(found).toEqual(expect.arrayContaining([ofKey, ofSession, ofGrant]))
-  expect(found).not.toContain(userId)
+  for (const id of [userId, ofNewGrant, ofPersonalKey, ""])
+    expect(found).not.toContain(id)
 
-  await getSystemDb().delete(apikeys).where(eq(apikeys.id, ofKey))
+  await getSystemDb()
+    .delete(apikeys)
+    .where(inArray(apikeys.id, [ofKey, ofPersonalKey]))
   await getSystemDb()
     .delete(oauthClients)
-    .where(inArray(oauthClients.id, [ofGrant, ofUser]))
+    .where(inArray(oauthClients.id, [ofGrant, ofUser, ofNewGrant, ofNothing]))
 })

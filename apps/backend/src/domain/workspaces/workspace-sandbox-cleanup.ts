@@ -193,9 +193,11 @@ const basesLast = (rows: SandboxInstanceRecord[]) => [
 
 /**
  * Delete each sandbox that a deleted organization left. Its purge calls this
- * before it deletes the Workspaces, and the sandbox rows with them. No lock: the lock rows need the
- * organization row, and nothing can start a turn or a write for the
- * organization. A row that is kept or that failed stays for the next sweep.
+ * before it deletes the Workspaces, and the sandbox rows with them. No lock:
+ * the lock rows need the organization row, and nothing new can start for the
+ * organization. A start that was in flight reserved its row with no provider
+ * id, and records the id after the setup: its row stays for 30 minutes. A row
+ * that is kept or that failed stays for the next sweep.
  */
 export async function destroyDeletedOrgSandboxes(
   orgId: string,
@@ -203,7 +205,14 @@ export async function destroyDeletedOrgSandboxes(
   assertNotInOrgDbContext()
   const rows = await withOrgDbContext(orgId, () => listSandboxInstances({}))
   let deleted = 0
+  const startedAfter = Date.now() - 30 * 60_000
   for (const row of basesLast(rows)) {
+    if (
+      row.kind !== "base" &&
+      !row.providerSandboxId &&
+      row.lastHeartbeatAt.getTime() > startedAfter
+    )
+      continue
     try {
       if (await destroyStoredSandbox(row)) deleted += 1
     } catch (error) {
