@@ -459,7 +459,10 @@ describe("the delete paths of a repository", () => {
     const repo = await seedRepository(deletedOrgId)
     const result = await repositoryDeletion.fn({
       input: { orgId: deletedOrgId, repositoryId: repo.id },
-      step: { run: (_: unknown, work: () => unknown) => work() } as never,
+      step: {
+        run: (_: unknown, work: () => unknown) => work(),
+        sleep: async () => undefined,
+      } as never,
       version: null,
       run: { id: `run_${repo.id}` } as never,
     })
