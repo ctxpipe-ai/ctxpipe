@@ -45,9 +45,8 @@ export const IDLE_CHECKS = 10
  * deletes the row. Thus the purge of a Workspace waits while the row is
  * there. When the row is there and no one holds that lock at
  * {@link IDLE_CHECKS} checks, no delete runs, and the purge stops
- * with no change. An org delete queues the purge in its hook, after the
- * Postgres transaction of the hook and before the delete of the
- * organization row: when the enqueue fails, the organization row stays, and
+ * with no change. An org delete queues the purge in its hook, before the
+ * delete of the organization row: when the enqueue fails, the organization row stays, and
  * a new delete queues the purge again. The purge of an org waits while the
  * organization row is there. When the row is still there at
  * {@link IDLE_CHECKS} checks, the delete failed, and the purge stops
@@ -73,13 +72,10 @@ const knowledgePurgeWorkflow = (version: string | undefined) =>
           workspaceId: z.string().min(1).nullable(),
         })
         .strict(),
-      // The logs do not show which organization was deleted. The id of the
-      // run leads to its input.
-      attributed: (input) => input.workspaceId !== null,
-      logFields: (input) =>
-        input.workspaceId
-          ? { orgId: input.orgId, workspaceId: input.workspaceId }
-          : {},
+      logFields: (input) => ({
+        orgId: input.orgId,
+        ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
+      }),
     },
     async ({ input, step, run }) => {
       const url = parseEnv(process.env).CLICKHOUSE_URL
@@ -126,9 +122,7 @@ const knowledgePurgeWorkflow = (version: string | undefined) =>
         if ((wait === "workspace" || wait === "org") && ++idle >= IDLE_CHECKS)
           return step.run({ name: `${wait}-kept` }, async () => {
             // A kept Workspace row means no delete. A kept organization row
-            // can be a slow delete (the hook purges codesearch before Better
-            // Auth deletes the row), so the run of the next day
-            // stays: it purges after the delete, and it never deletes while
+            // can be a slow delete, so the run of the next day stays: it purges after the delete, and it never deletes while
             // the row is there.
             if (wait === "workspace") await cancelQueuedPurges(input)
             getLogger().set({
@@ -166,10 +160,18 @@ const knowledgePurgeWorkflow = (version: string | undefined) =>
         },
       )
       // The state of the knowledge plane goes with the Workspace rows.
+      // A step that was in progress at the cancel of its run can still write.
+      // The longest one, an ingest shard, ends within an hour, so the delete
+      // runs again each hour until it finds nothing.
       if (input.workspaceId === null)
-        await step.run({ name: "delete-org-rows", retryPolicy }, () =>
-          deleteRowsOfDeletedOrg(input.orgId),
-        )
+        for (let pass = 1; ; pass++) {
+          const found = await step.run(
+            { name: `delete-org-rows-${pass}`, retryPolicy },
+            () => deleteRowsOfDeletedOrg(input.orgId),
+          )
+          if (!found) break
+          await step.sleep(`await-org-rows-${pass}`, "1 hour")
+        }
       if (deleted === null) return null
       // The DELETEs only hid the rows. The erase removes their bytes from the
       // parts (CTX-1672), also when these DELETEs found no row: an earlier

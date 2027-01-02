@@ -73,16 +73,23 @@ async function backfillAfterMigrate(connectionString: string): Promise<void> {
     const { closeOpenWorkflowClient } =
       await import("../openworkflow/client.js")
     try {
-      await queueDeletedOrgPurges()
+      // A failure of the one does not stop the other.
+      await queueDeletedOrgPurges().catch((error: unknown) => {
+        log.error({
+          step: "migrate.queue_org_purges_failed",
+          message:
+            "[migrate] queueing the purges of deleted organizations failed",
+          error: formatUnknownError(error),
+        })
+      })
       await backfillAllKnowledgePlanes()
     } finally {
       await closeOpenWorkflowClient()
     }
   } catch (error) {
     log.error({
-      step: "migrate.queue_failed",
-      message:
-        "[migrate] queueing the purges or the knowledge plane backfill failed",
+      step: "knowledge_plane.backfill_failed",
+      message: "[migrate] the knowledge plane backfill failed",
       error: formatUnknownError(error),
     })
   } finally {

@@ -5,6 +5,8 @@ import { expect, it } from "vitest"
 
 import { withOrgIdContext } from "../../auth/withAuth.js"
 import { parseEnv } from "../../config/env.js"
+import { withOrgDbContext } from "../../db/client.js"
+import { workspaces } from "../../db/schema/workspaces.js"
 import { reconcileWorkspaceWriteJob } from "../../models/workspace-write-jobs.js"
 import {
   getWorkspaceById,
@@ -258,6 +260,16 @@ it(
         const worker = f.runner.newWorker({ concurrency: 1 })
         try {
           await worker.start()
+          const otherId = `${f.workspaceId}_other`
+          await withOrgDbContext(f.org.id, (db) =>
+            db.insert(workspaces).values({
+              id: otherId,
+              orgId: f.org.id,
+              slug: "other",
+              displayName: "Other",
+              workspaceRepositoryUrl: "https://github.com/acme/other",
+            }),
+          )
           // A merge of another Workspace that runs (it waits to start).
           const running = await f.runner.runWorkflow(
             { name: `merge-lease-other-${f.id}` },
@@ -267,7 +279,7 @@ it(
           expect(
             await takeWorkspaceMergeLease({
               orgId: f.org.id,
-              workspaceId: `${f.workspaceId}_other`,
+              workspaceId: otherId,
               runId: running.workflowRun.id,
             }),
           ).toMatchObject({ taken: true })
@@ -295,7 +307,7 @@ it(
           expect(
             await takeWorkspaceMergeLease({
               orgId: f.org.id,
-              workspaceId: `${f.workspaceId}_other`,
+              workspaceId: otherId,
               runId: merge.workflowRun.id,
             }),
           ).toMatchObject({ taken: false })

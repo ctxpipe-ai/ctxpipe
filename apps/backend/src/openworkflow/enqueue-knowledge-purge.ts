@@ -1,4 +1,5 @@
 import { assertNotInOrgDbContext } from "../db/client.js"
+import { formatUnknownError } from "../db/transientDbRetry.js"
 import { deletedOrgsWithRows } from "../domain/deleted-organization.js"
 import type { PurgeScope } from "../knowledge-store/knowledge-store.js"
 import { log } from "../observability/logger.js"
@@ -20,18 +21,19 @@ export async function enqueueKnowledgePurge(scope: PurgeScope): Promise<void> {
  * Queues the purge of each deleted organization that still has a row. Each
  * deploy calls it on the owner URL, so that a purge that did not end runs
  * again. With no such organization it queues nothing. A failure of one does
- * not stop the others, or the backfill after them. The log holds no count
- * and no id.
+ * not stop the others.
  */
 export async function queueDeletedOrgPurges(): Promise<void> {
   for (const orgId of await deletedOrgsWithRows())
     try {
       await enqueueKnowledgePurge({ orgId, workspaceId: null })
-    } catch {
+    } catch (error) {
       log.error({
         step: "migrate.queue_org_purge_failed",
         message:
           "[migrate] queueing the purge of a deleted organization failed",
+        orgId,
+        error: formatUnknownError(error),
       })
     }
 }

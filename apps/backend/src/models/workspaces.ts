@@ -19,10 +19,6 @@ import { conversations } from "../db/schema/conversations.js"
 import { repositories } from "../db/schema/repositories.js"
 import { repositoryCheckouts } from "../db/schema/repository_checkouts.js"
 import {
-  sandboxLocks,
-  workspaceMergeWaiters,
-} from "../db/schema/sandbox-locks.js"
-import {
   orgFirstWorkspaces,
   orgMemberPreferences,
   workspaceKnowledgeUnits,
@@ -43,7 +39,7 @@ import {
   type HydrateUnit,
   LEGACY_UNIT_SOURCE,
 } from "../domain/workspaces/hydrate.js"
-import { leaseKey } from "../domain/workspaces/merge-lease.js"
+import { deleteWorkspaceMergeLease } from "../domain/workspaces/merge-lease.js"
 import { nextRelinkFields } from "../domain/workspaces/relink.js"
 import {
   type DerivedStoreResult,
@@ -956,22 +952,7 @@ export async function deleteWorkspace(
             eq(orgFirstWorkspaces.workspaceId, row.id),
           ),
         )
-      await tx
-        .delete(workspaceMergeWaiters)
-        .where(
-          and(
-            eq(workspaceMergeWaiters.orgId, orgId),
-            eq(workspaceMergeWaiters.workspaceId, row.id),
-          ),
-        )
-      await tx
-        .delete(sandboxLocks)
-        .where(
-          and(
-            eq(sandboxLocks.orgId, orgId),
-            eq(sandboxLocks.key, leaseKey(row.id)),
-          ),
-        )
+      await deleteWorkspaceMergeLease(tx, { orgId, workspaceId: row.id })
       const deletedConversations = await tx
         .delete(conversations)
         .where(

@@ -22,8 +22,10 @@ import {
   sessions,
   users,
 } from "../db/schema/auth.js"
+import { confluenceSyncTargets } from "../db/schema/confluenceSyncTargets.js"
 import { oauthGrantOrganizations } from "../db/schema/oauth_grant_organizations.js"
-import { sandboxLocks } from "../db/schema/sandbox-locks.js"
+import { workspaceMergeWaiters } from "../db/schema/sandbox-locks.js"
+import { orgFirstWorkspaces } from "../db/schema/workspaces.js"
 import {
   listConversationSyncs,
   listConversationTurnChanges,
@@ -36,9 +38,11 @@ import { openWorkflowNamespaceId } from "../openworkflow/namespace.js"
 import { connectOpenWorkflowBackend } from "../openworkflow/storable-backend.js"
 import { knowledgePurge } from "../openworkflow/workflows/knowledge-purge.js"
 import { asOwner } from "../test/as-owner.js"
+import { skipPurgeSleeps } from "../test/purge-sleeps.js"
 import { deletedOrgsWithRows } from "./deleted-organization.js"
 import { deleteOrganization } from "./organization-admin.js"
-import { leaseKey } from "./workspaces/merge-lease.js"
+import { deleteRepositoryWithCodesearchData } from "./repositoryDeletion.js"
+import { takeWorkspaceMergeLease } from "./workspaces/merge-lease.js"
 
 const here = fileURLToPath(new URL(".", import.meta.url))
 config({ path: resolve(here, "../../.env.local"), quiet: true })
@@ -133,6 +137,16 @@ afterAll(async () => {
   server.close()
   vi.unstubAllEnvs()
 })
+
+const sync = {
+  trigger: "sync" as const,
+  branch: "chat",
+  sha: "a1",
+  files: 1,
+  treeUrl: "https://github.com/acme/shop/tree/chat",
+  turn: 1,
+  syncedAt: "2026-01-01T00:00:00.000Z",
+}
 
 /** `reference_id` is an organization or a user in the tables of Better Auth. */
 const namesOrg = (name: string) =>
@@ -291,10 +305,21 @@ const purgesOf = async (orgId: string) =>
   ).rows.map((row) => row.status)
 
 const purged = (orgId: string) =>
-  vi.waitFor(async () => expect(await purgesOf(orgId)).toEqual(["completed"]), {
-    timeout: 60_000,
-    interval: 200,
-  })
+  vi.waitFor(
+    async () => {
+      await skipPurgeSleeps(orgId)
+      expect(await purgesOf(orgId)).toEqual(["completed"])
+    },
+    { timeout: 60_000, interval: 200 },
+  )
+
+/** A workflow run of the organization that did not start yet. */
+const addRun = (orgId: string, run: string, namespace: string) =>
+  getSystemDb().execute(sql`
+    insert into openworkflow.workflow_runs
+      (namespace_id, id, workflow_name, status, config, input, attempts, available_at, created_at, updated_at)
+    values (${namespace}, ${run}, 'repository-index', 'pending', '{}',
+      ${JSON.stringify({ orgId })}::jsonb, 0, now() + interval '1 day', now(), now())`)
 
 /** The deploy uses the owner URL: row-level security hides the rows from the app role. */
 async function asDeploy<T>(run: () => Promise<T>): Promise<T> {
@@ -334,9 +359,23 @@ it("the delete of an organization keeps no row of it in any table, and changes n
     .values(
       [deleted, other].map(({ orgId }) => ({ grantId, organizationId: orgId })),
     )
+  // A run of another namespace, as in a copy of the database.
+  await addRun(deleted.orgId, `other_${deleted.mark}`, "other")
   const before = await rowsOf(other.mark)
 
   await deleteOrganization(deleted.orgId)
+  // The first pass ended. A step that was in progress then writes a row, and
+  // a turn that was in progress queues a run.
+  await vi.waitFor(async () => expect(await leftOf(deleted.mark)).toEqual({}), {
+    timeout: 60_000,
+    interval: 200,
+  })
+  await saveConversationSync({
+    orgId: deleted.orgId,
+    conversationId: `conversations_${deleted.mark}`,
+    sync,
+  })
+  await addRun(deleted.orgId, `late_${deleted.mark}`, openWorkflowNamespaceId())
   await purged(deleted.orgId)
 
   expect(await leftOf(deleted.mark)).toEqual({})
@@ -379,26 +418,17 @@ it("the delete of a Workspace keeps no row that names it, and no change record o
   const { orgId, mark } = await seedOrg()
   const workspaceId = `workspaces_${mark}`
   const chat = { orgId, conversationId: `conversations_${mark}` }
-  // The seed cannot know this key: no column of the table names a Workspace.
+  const lease = { orgId, workspaceId, runId: "run" }
+  expect(await takeWorkspaceMergeLease(lease)).toEqual({ taken: true })
+  // The take deleted the waiter of the seed, because its run does not exist.
   await withOrgDbContext(orgId, (db) =>
-    db.insert(sandboxLocks).values({
-      orgId,
-      key: leaseKey(workspaceId),
-      owner: "run",
-      expiresAt: sql`'infinity'`,
-    }),
+    db
+      .insert(workspaceMergeWaiters)
+      .values({ orgId, workspaceId, runId: "waiter" }),
   )
   await saveConversationSync({
     ...chat,
-    sync: {
-      trigger: "sync",
-      branch: "chat",
-      sha: "a1",
-      files: 1,
-      treeUrl: "https://github.com/acme/shop/tree/chat",
-      turn: 1,
-      syncedAt: new Date().toISOString(),
-    },
+    sync,
   })
   await saveConversationTurnChanges({
     ...chat,
@@ -423,9 +453,32 @@ it("the delete of a Workspace keeps no row that names it, and no change record o
   await withOrgIdContext({ id: orgId, slug: mark }, () =>
     deleteWorkspace(mark, workspaceId),
   )
+  // The merge that waited wakes, and leaves no lease.
+  await expect(
+    takeWorkspaceMergeLease({ ...lease, runId: "waiter" }),
+  ).rejects.toThrow("The Workspace of the merge is deleted")
   expect(await rowsOf(workspaceId)).toEqual({})
   expect(await listConversationSyncs(chat)).toEqual([])
   expect(await listConversationTurnChanges(chat)).toEqual([])
+})
+
+it("the delete of a repository keeps no row that names it", async () => {
+  const { orgId, mark } = await seedOrg()
+  const repositoryId = `repositories_${mark}`
+  await withOrgDbContext(orgId, async (db) => {
+    await db
+      .update(orgFirstWorkspaces)
+      .set({ sourceRepositoryId: repositoryId })
+      .where(eq(orgFirstWorkspaces.orgId, orgId))
+    // An admin removes the sync target first: its foreign key refuses the
+    // delete of the repository.
+    await db
+      .delete(confluenceSyncTargets)
+      .where(eq(confluenceSyncTargets.orgId, orgId))
+  })
+
+  await deleteRepositoryWithCodesearchData({ orgId, repositoryId })
+  expect(await rowsOf(repositoryId)).toEqual({})
 })
 
 it("a deploy finds a deleted organization of which only an API key, a session or an old OAuth grant is left", async () => {

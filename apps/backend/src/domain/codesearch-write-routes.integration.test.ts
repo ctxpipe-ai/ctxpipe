@@ -45,8 +45,8 @@ import {
   sweepRepositoryDisk,
 } from "./codesearchCheckoutGc.js"
 import {
+  deleteOrgRepositories,
   deleteRepositoryWithCodesearchData,
-  purgeOrgDataBeforeAuthDelete,
 } from "./repositoryDeletion.js"
 
 // The codesearch routes that change the data of a repository, with the real
@@ -474,7 +474,11 @@ describe("the delete paths of a repository", () => {
       await seedRepository(deletedOrgId),
       await seedRepository(deletedOrgId),
     ]
-    await purgeOrgDataBeforeAuthDelete(deletedOrgId)
+    // The worker deletes them after the organization row is gone.
+    await getSystemDb()
+      .delete(organizations)
+      .where(eq(organizations.id, deletedOrgId))
+    expect(await deleteOrgRepositories(deletedOrgId)).toBe(2)
     for (const repo of repos) {
       expect(await readRepository(deletedOrgId, repo.id)).toBeNull()
       expect(existsSync(repo.file)).toBe(false)

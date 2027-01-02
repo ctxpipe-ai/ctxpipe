@@ -35,10 +35,11 @@ import {
   sandboxLocks,
   workspaceMergeWaiters,
 } from "../../db/schema/sandbox-locks.js"
+import { workspaces } from "../../db/schema/workspaces.js"
 import { OPEN_RUN_STATUSES } from "../workspace-sources/sync-events.js"
 
 /** The key of the lease of a Workspace. */
-export function leaseKey(workspaceId: string): string {
+function leaseKey(workspaceId: string): string {
   return `workspace-semantic-merge:${workspaceId}`
 }
 
@@ -100,6 +101,18 @@ export async function takeWorkspaceMergeLease(
     await db.execute(
       sql`select pg_advisory_xact_lock(hashtextextended(${leaseKey(input.workspaceId)}, 0))`,
     )
+    // The delete of the Workspace holds the lock until its commit: a merge
+    // that waited for it finds no Workspace here and leaves no lease.
+    const [workspace] = await db
+      .select({ id: workspaces.id })
+      .from(workspaces)
+      .where(
+        and(
+          eq(workspaces.orgId, input.orgId),
+          eq(workspaces.id, input.workspaceId),
+        ),
+      )
+    if (!workspace) throw new Error("The Workspace of the merge is deleted")
     const [holder] = await db
       .select({ owner: sandboxLocks.owner, open: openRun(sandboxLocks.owner) })
       .from(sandboxLocks)
@@ -187,4 +200,33 @@ export async function releaseWorkspaceMergeLease(
       )
     return firstWaiter(db, input)
   })
+}
+
+/**
+ * Delete the lease of a Workspace and its waiters, in the transaction that
+ * deletes the Workspace. No run can take the lease again after it.
+ */
+export async function deleteWorkspaceMergeLease(
+  tx: Db,
+  { orgId, workspaceId }: { orgId: string; workspaceId: string },
+): Promise<void> {
+  await tx.execute(
+    sql`select pg_advisory_xact_lock(hashtextextended(${leaseKey(workspaceId)}, 0))`,
+  )
+  await tx
+    .delete(workspaceMergeWaiters)
+    .where(
+      and(
+        eq(workspaceMergeWaiters.orgId, orgId),
+        eq(workspaceMergeWaiters.workspaceId, workspaceId),
+      ),
+    )
+  await tx
+    .delete(sandboxLocks)
+    .where(
+      and(
+        eq(sandboxLocks.orgId, orgId),
+        eq(sandboxLocks.key, leaseKey(workspaceId)),
+      ),
+    )
 }

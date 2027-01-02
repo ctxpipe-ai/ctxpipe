@@ -26,8 +26,6 @@ type ObservedSpec<S extends z.ZodType> = Pick<
   "name" | "version" | "retryPolicy"
 > & {
   schema: S
-  /** False: the logs and spans of the run name no organization. */
-  attributed?: (input: z.output<S>) => boolean
   /** Per-input fields for the workflow log. Each key keeps its name. */
   logFields?: (
     input: z.output<S>,
@@ -98,11 +96,7 @@ export function defineWorkflow<S extends z.ZodType, Output>(
       // The console can enqueue admin jobs directly. Only their validated
       // request and parameters can supply audit fields. Never attribute
       // those runs to a tenant or user named by the caller's telemetry.
-      const attribution =
-        spec.name.startsWith("admin.") ||
-        spec.attributed?.(input as z.output<S>) === false
-          ? undefined
-          : ctx.input
+      const attribution = spec.name.startsWith("admin.") ? undefined : ctx.input
       return holdRun(ctx.run.id, () =>
         restoreJobTelemetry(attribution, () =>
           withLogger(

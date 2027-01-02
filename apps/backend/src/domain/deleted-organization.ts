@@ -47,7 +47,6 @@ const ORG_TABLES = [
   claims,
   objects,
   orgMemberPreferences,
-  workspaceSandboxGitTokens,
   connectionDirectory,
 ]
 
@@ -66,12 +65,12 @@ const REFERENCE_TABLES = [
 ]
 
 /**
- * The workflow runs of an organization. The purge that runs now stays, and
- * the runs of the operator jobs: they are an audit record (ADR-074).
+ * The workflow runs of an organization, in each namespace. The purge that
+ * runs now stays, and the runs of the operator jobs: they are an audit
+ * record (ADR-074).
  */
 const runsOfOrgs = () => sql`
-  namespace_id = ${openWorkflowNamespaceId()}
-  and workflow_name <> 'knowledge-purge'
+  workflow_name <> 'knowledge-purge'
   and workflow_name not like 'admin.%'
   and input->>'orgId' is not null`
 
@@ -84,19 +83,29 @@ const runsOfOrgs = () => sql`
  *
  * 1. It cancels the workflow runs of the organization, which can still write.
  * 2. It revokes the GitHub tokens and destroys the sandboxes. Their rows are
- *    the only record of them, so a sandbox that is left stops the delete.
+ *    the only record of them, so a sandbox that is left stops the delete,
+ *    and only the sweep deletes the row of a token that is still valid.
  * 3. It deletes the repositories, and then the rows of {@link ORG_TABLES}.
  * 4. It deletes the workflow runs: their inputs and step outputs hold content.
  *
  * The audit log and the runs of the operator jobs stay: they hold ids only.
+ *
+ * Returns true when it found something to delete. A step of a canceled run
+ * goes on until its end and can write a row again, so the caller runs this
+ * again later, until it finds nothing.
  */
-export async function deleteRowsOfDeletedOrg(orgId: string): Promise<void> {
+export async function deleteRowsOfDeletedOrg(orgId: string): Promise<boolean> {
   if (await organizationExists(orgId))
     throw new Error("The organization exists: its rows stay")
   const db = getSystemDb()
 
-  const runs = await db.execute<{ id: string; active: boolean }>(sql`
-    select id, status in ('pending', 'running', 'sleeping') as active
+  const runs = await db.execute<{
+    namespace: string
+    id: string
+    active: boolean
+  }>(sql`
+    select namespace_id as namespace, id, namespace_id = ${openWorkflowNamespaceId()}
+      and status in ('pending', 'running', 'sleeping') as active
     from openworkflow.workflow_runs
     where ${runsOfOrgs()} and input->>'orgId' = ${orgId}
   `)
@@ -117,28 +126,37 @@ export async function deleteRowsOfDeletedOrg(orgId: string): Promise<void> {
         ),
       ),
   )
-  const { nextSweepAt } = await sweepConversationSandboxes(orgId)
+  const { nextSweepAt, deleted: sandboxes } =
+    await sweepConversationSandboxes(orgId)
   if (nextSweepAt)
     throw new Error("A sandbox or a GitHub token of the organization is left")
 
-  await deleteOrgRepositories(orgId)
+  let found =
+    runs.rows.length + sandboxes + (await deleteOrgRepositories(orgId))
   await withOrgDbContext(orgId, async (tx) => {
     for (const table of ORG_TABLES)
-      await tx.delete(table).where(eq(table.orgId, orgId))
+      found +=
+        (await tx.delete(table).where(eq(table.orgId, orgId))).rowCount ?? 0
   })
-  for (const table of REFERENCE_TABLES)
-    await db.delete(table).where(eq(table.referenceId, orgId))
-  await db
-    .update(sessions)
-    .set({ activeOrganizationId: null })
-    .where(eq(sessions.activeOrganizationId, orgId))
+  await db.transaction(async (tx) => {
+    for (const table of REFERENCE_TABLES)
+      found +=
+        (await tx.delete(table).where(eq(table.referenceId, orgId))).rowCount ??
+        0
+    const cleared = await tx
+      .update(sessions)
+      .set({ activeOrganizationId: null })
+      .where(eq(sessions.activeOrganizationId, orgId))
+    found += cleared.rowCount ?? 0
+  })
 
   // One statement for each run: the step outputs of one run can be large.
   for (const run of runs.rows)
     await db.execute(sql`
       delete from openworkflow.workflow_runs
-      where namespace_id = ${openWorkflowNamespaceId()} and id = ${run.id}
+      where namespace_id = ${run.namespace} and id = ${run.id}
     `)
+  return found > 0
 }
 
 /**
@@ -148,7 +166,7 @@ export async function deleteRowsOfDeletedOrg(orgId: string): Promise<void> {
  * app role.
  */
 export async function deletedOrgsWithRows(): Promise<string[]> {
-  const rows = [repositories, ...ORG_TABLES].map(
+  const rows = [repositories, workspaceSandboxGitTokens, ...ORG_TABLES].map(
     (table) => sql`select ${table.orgId} as org_id from ${table}`,
   )
   const grants = REFERENCE_TABLES.filter((table) => table !== apikeys).map(
