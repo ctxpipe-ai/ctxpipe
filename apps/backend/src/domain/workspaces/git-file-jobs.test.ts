@@ -60,6 +60,7 @@ describe("planWorkspaceFileJob", () => {
     expect(
       await planWorkspaceFileJob({
         request: { op: "save", path: "AGENTS.md", content: "# updated\n" },
+        rootPath: "",
         treePaths: tree,
         readBlob: await blobs({}),
       }),
@@ -73,6 +74,7 @@ describe("planWorkspaceFileJob", () => {
     expect(
       await planWorkspaceFileJob({
         request: { op: "create", path: "notes.md", kind: "file" },
+        rootPath: "",
         treePaths: tree,
         readBlob: await blobs({}),
       }),
@@ -86,6 +88,7 @@ describe("planWorkspaceFileJob", () => {
     expect(
       await planWorkspaceFileJob({
         request: { op: "create", path: "drafts", kind: "folder" },
+        rootPath: "",
         treePaths: tree,
         readBlob: await blobs({}),
       }),
@@ -102,6 +105,7 @@ describe("planWorkspaceFileJob", () => {
     expect(
       await planWorkspaceFileJob({
         request: { op: "create", path: "AGENTS.md", kind: "file" },
+        rootPath: "",
         treePaths: tree,
         readBlob: await blobs({}),
       }),
@@ -112,6 +116,7 @@ describe("planWorkspaceFileJob", () => {
     expect(
       await planWorkspaceFileJob({
         request: { op: "save", path: ".git/hooks/x", content: "#!/bin/sh\n" },
+        rootPath: "",
         treePaths: tree,
         readBlob: await blobs({}),
       }),
@@ -122,6 +127,7 @@ describe("planWorkspaceFileJob", () => {
     expect(
       await planWorkspaceFileJob({
         request: { op: "delete", path: "AGENTS.md" },
+        rootPath: "",
         treePaths: tree,
         readBlob: await blobs({}),
       }),
@@ -132,6 +138,7 @@ describe("planWorkspaceFileJob", () => {
     expect(
       await planWorkspaceFileJob({
         request: { op: "delete", path: "knowledge/billing" },
+        rootPath: "",
         treePaths: tree,
         readBlob: await blobs({}),
       }),
@@ -156,6 +163,7 @@ describe("planWorkspaceFileJob", () => {
     expect(
       await planWorkspaceFileJob({
         request: { op: "rename", from: "AGENTS.md", to: "GUIDE.md" },
+        rootPath: "",
         treePaths: tree,
         readBlob,
       }),
@@ -173,6 +181,7 @@ describe("planWorkspaceFileJob", () => {
           from: "knowledge/billing",
           to: "knowledge/finance",
         },
+        rootPath: "",
         treePaths: tree,
         readBlob,
       }),
@@ -196,6 +205,7 @@ describe("planWorkspaceFileJob", () => {
           from: "AGENTS.md",
           toDirectory: "knowledge",
         },
+        rootPath: "",
         treePaths: tree,
         readBlob,
       }),
@@ -216,6 +226,7 @@ describe("planWorkspaceFileJob", () => {
           from: "knowledge/billing",
           toDirectory: "knowledge/billing/nested",
         },
+        rootPath: "",
         treePaths: tree,
         readBlob: await blobs({}),
       }),
@@ -226,6 +237,7 @@ describe("planWorkspaceFileJob", () => {
     expect(
       await planWorkspaceFileJob({
         request: { op: "rename", from: "AGENTS.md", to: "GUIDE.md" },
+        rootPath: "",
         treePaths: tree,
         readBlob: await blobs({}),
       }),
@@ -239,6 +251,7 @@ describe("planWorkspaceFileJob", () => {
     expect(
       await planWorkspaceFileJob({
         request: { op: "save", path: "../secret", content: "x" },
+        rootPath: "",
         treePaths: tree,
         readBlob: await blobs({}),
       }),
@@ -262,11 +275,93 @@ describe("planWorkspaceFileJob", () => {
     for (const request of requests) {
       const result = await planWorkspaceFileJob({
         request,
+        rootPath: "",
         treePaths: hostTree,
         readBlob,
       })
-      expect(result).toMatchObject({ ok: false, error: /host-only/ })
+      expect(result).toMatchObject({
+        ok: false,
+        error: expect.stringContaining("is host-only"),
+      })
     }
+  })
+
+  it.each([
+    ["", "docs/.ctxpipe", "sources.yaml"],
+    ["", "docs/.CtxPipe", "sources.yaml"],
+    ["", "docs/sources", "github/web.md"],
+    ["", "docs/SOURCES", "GitHub/web.md"],
+    ["docs/sources", "github", "web.md"],
+  ])(
+    "with the root folder %j refuses every op in the nested folder %s",
+    async (rootPath, folder, name) => {
+      const path = `${folder}/${name}`
+      const readBlob = await blobs({ [path]: "x\n", "AGENTS.md": "# x\n" })
+      for (const request of [
+        { op: "save", path, content: "x" },
+        { op: "create", path: `${folder}/github/new.md`, kind: "file" },
+        { op: "delete", path },
+        { op: "delete", path: folder },
+        { op: "rename", from: "AGENTS.md", to: `${folder}/github/new.md` },
+        { op: "rename", from: folder, to: "guides" },
+        { op: "move", from: path, toDirectory: "knowledge" },
+      ] as const) {
+        const result = await planWorkspaceFileJob({
+          request,
+          rootPath,
+          treePaths: [...tree, path],
+          readBlob,
+        })
+        expect(result).toMatchObject({
+          ok: false,
+          error: expect.stringContaining("is host-only"),
+        })
+      }
+    },
+  )
+
+  it.each([
+    "docs/sources/papers/github.md",
+    // A file with the name of a provider is no provider folder.
+    "docs/sources/github",
+  ])(
+    "writes %s in a nested sources folder that has no provider folder",
+    async (path) => {
+      for (const request of [
+        { op: "save", path, content: "x" },
+        { op: "delete", path },
+        { op: "move", from: path, toDirectory: "docs" },
+      ] as const)
+        expect(
+          await planWorkspaceFileJob({
+            request,
+            rootPath: "",
+            treePaths: [...tree, path],
+            readBlob: await blobs({ [path]: "x\n" }),
+          }),
+        ).toMatchObject({ ok: true })
+    },
+  )
+})
+
+describe("planWorkspaceFileJob with a provider folder in a nested sources folder", () => {
+  it.each([
+    { op: "save", path: "docs/sources/github/x.md", content: "x" },
+    { op: "move", from: "drafts/github", toDirectory: "docs/sources" },
+    { op: "rename", from: "drafts", to: "docs/sources" },
+  ] as const)("refuses $op", async (request) => {
+    expect(
+      await planWorkspaceFileJob({
+        request,
+        rootPath: "",
+        treePaths: [...tree, "drafts/github/x.md"],
+        readBlob: await blobs({ "drafts/github/x.md": "x\n" }),
+      }),
+    ).toEqual({
+      ok: false,
+      error:
+        "docs/sources/github/x.md is host-only. Change it through a pull request.",
+    })
   })
 })
 

@@ -459,6 +459,7 @@ it(
           { op: "delete", path: sourcePath },
           { op: "rename", from: sourcePath, to: "knowledge/web.md" },
           { op: "rename", from: "AGENTS.md", to: "sources/AGENTS.md" },
+          { op: "save", path: `docs/${sourcePath}`, content: "new\n" },
         ]) {
           const response = await app.request(
             "/workspaces/knowledge/files/jobs",
@@ -471,11 +472,11 @@ it(
           results.push({ status: response.status, body: await response.json() })
         }
         expect(results).toEqual(
-          Array(5).fill({
+          Array(6).fill({
             status: 400,
             body: {
               error: expect.stringMatching(
-                /^sources\/\S+ is host-only\. Change it through a pull request\.$/,
+                /^(docs\/)?sources\/\S+ is host-only\. Change it through a pull request\.$/,
               ),
             },
           }),

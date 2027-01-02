@@ -101,16 +101,18 @@ function isInside(parent: string, child: string): boolean {
  */
 export async function planWorkspaceFileJob(input: {
   request: WorkspaceFileJobRequest
+  /** The Workspace root folder; `""` is the repository root. */
+  rootPath: string
   treePaths: readonly string[]
   readBlob: (path: string) => Promise<string | null>
 }): Promise<WorkspaceFileJobResult> {
   const planned = await planFileJobPaths(input)
   if (!planned.ok) return planned
   const { mergeFiles, mergeDeletePaths } = planned.plan
-  const refusal = hostOnlyRefusal([
-    ...mergeFiles.map((file) => file.path),
-    ...mergeDeletePaths,
-  ])
+  const refusal = hostOnlyRefusal(
+    [...mergeFiles.map((file) => file.path), ...mergeDeletePaths],
+    input.rootPath,
+  )
   if (refusal) return { ok: false, error: refusal }
   return planned
 }

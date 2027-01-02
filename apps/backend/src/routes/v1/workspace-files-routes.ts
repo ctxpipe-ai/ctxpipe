@@ -554,6 +554,7 @@ export const workspaceFilesRoutes = new OpenAPIHono<AppEnv>()
       const treePaths = await listWorkspaceCheckoutPaths(loaded.input)
       const planned = await planWorkspaceFileJob({
         request,
+        rootPath: loaded.input.rootPath,
         treePaths,
         readBlob: async (path) => {
           const file = await readWorkspaceCheckoutFile({

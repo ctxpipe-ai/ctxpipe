@@ -925,12 +925,20 @@ it(
   },
 )
 
-it(
-  "refuses a queued file edit of a host-only path, fails the job at once, and runs the next write",
+it.each([
+  { rootPath: "", path: ".ctxpipe/sources.yaml" },
+  { rootPath: "docs/sources", path: "github/fixture/web.md" },
+])(
+  "refuses a queued file edit of the host-only path $path in the root folder '$rootPath', fails the job at once, and runs the next write",
   { timeout: 60_000 },
-  async () => {
+  async ({ rootPath, path }) => {
     await withNativeHydrationFixture(
-      { github: true, githubWriteView: "writable", writeStatus: "writable" },
+      {
+        github: true,
+        githubWriteView: "writable",
+        writeStatus: "writable",
+        rootPath,
+      },
       async (f) => {
         const { workspaceFileEdit } =
           await import("../../openworkflow/workflows/workspace-file-edit.js")
@@ -947,7 +955,7 @@ it(
             workspaceId: f.workspaceId,
             jobId,
             revision: { ...f.revision, access: "write-default" },
-            files: [{ path: ".ctxpipe/sources.yaml", content: "version: 1\n" }],
+            files: [{ path, content: "version: 1\n" }],
             deletePaths: [],
           })
           const [result] = await Promise.allSettled([
@@ -959,7 +967,7 @@ it(
           })
           expect(run?.status).toBe("failed")
           expect(run?.error?.message).toContain(
-            ".ctxpipe/sources.yaml is host-only. Change it through a pull request.",
+            `${path} is host-only. Change it through a pull request.`,
           )
           expect(run?.attempts).toBe(1)
           // Read the row without reconcile, which would fail it later by itself.

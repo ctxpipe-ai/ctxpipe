@@ -12,6 +12,7 @@ import {
   sameWorkspaceRevision,
   workspaceRevisionSchema,
 } from "../../domain/workspaces/revision.js"
+import { workspaceRootPath } from "../../domain/workspaces/root-path.js"
 import {
   assertWriteOriginAllowed,
   writeOriginSchema,
@@ -245,6 +246,7 @@ export const workspaceSemanticMerge = defineWorkflow(
                 )
                 assertWriteOriginAllowed({
                   origin: input.origin,
+                  rootPath: workspaceRootPath(revision),
                   ...change,
                   current,
                 })

@@ -2,6 +2,8 @@ import { isDeepStrictEqual } from "node:util"
 
 import { parseYamlObject, splitFrontMatter } from "../ingestion/front-matter.js"
 import type { HOST_FIELDS } from "../ingestion/patch-validator.js"
+import { SOURCE_FILES_FOLDER } from "../workspace-sources/source-file.js"
+import { SOURCE_PROVIDERS } from "../workspace-sources/sources-file.js"
 import { foldPath } from "./case-duplicates.js"
 
 /**
@@ -15,18 +17,27 @@ import { foldPath } from "./case-duplicates.js"
  * Workspace format file `.ctxpipe/workspace.yaml` is in `.ctxpipe/`, so only
  * bootstrap and an upgrade pull request change its format. The Always update
  * action of an owner or admin changes only its `upgrades` setting.
+ *
+ * True when `path` is a host-only folder or a file in one. `path` is relative
+ * to the Workspace root folder. The root folder can move, so `.ctxpipe/` and
+ * `sources/<provider>/` are host-only at each depth. The `sources/` folder
+ * directly below the root folder is host-only, whatever it holds. A nested
+ * `sources` folder that holds no provider folder is an ordinary folder. The
+ * check reads the full repository path, because `rootPath` can itself be a
+ * part of such a folder. A writer that writes only `knowledge/` or connector
+ * mirror files gives `""`: under each root folder, no path of it can be a
+ * source file. The match ignores case, so a checkout on a case-insensitive
+ * file system cannot write the folder under another spelling.
  */
-const HOST_ONLY_FOLDERS = [".ctxpipe", "sources"] as const
-
-/**
- * True when `path` is a host-only folder or a file in one. The match ignores
- * case, so a checkout on a case-insensitive file system cannot write the
- * folder under another spelling.
- */
-export function isHostOnlyPath(path: string): boolean {
-  const folded = foldPath(path)
-  return HOST_ONLY_FOLDERS.some(
-    (folder) => folded === folder || folded.startsWith(`${folder}/`),
+export function isHostOnlyPath(path: string, rootPath: string): boolean {
+  if (foldPath(path).split("/")[0] === SOURCE_FILES_FOLDER) return true
+  const segments = foldPath(rootPath ? `${rootPath}/${path}` : path).split("/")
+  return segments.some(
+    (segment, index) =>
+      segment === ".ctxpipe" ||
+      (segment === SOURCE_FILES_FOLDER &&
+        index + 2 < segments.length &&
+        SOURCE_PROVIDERS.some((name) => name === segments[index + 1])),
   )
 }
 
@@ -35,8 +46,11 @@ export function isHostOnlyPath(path: string): boolean {
  * file job commits to the default branch without a pull request, so it must
  * not touch these paths.
  */
-export function hostOnlyRefusal(paths: readonly string[]): string | null {
-  const hostOnly = paths.find(isHostOnlyPath)
+export function hostOnlyRefusal(
+  paths: readonly string[],
+  rootPath: string,
+): string | null {
+  const hostOnly = paths.find((path) => isHostOnlyPath(path, rootPath))
   return hostOnly
     ? `${hostOnly} is host-only. Change it through a pull request.`
     : null

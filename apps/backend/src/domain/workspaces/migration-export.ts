@@ -659,7 +659,7 @@ export async function planKnowledgeProjection(input: {
     taken.add(file.path)
     const key = importKeyFromExisting(file.content)
     // An import key cannot route a write into a host-only path (CTX-722).
-    if (key && !isHostOnlyPath(file.path) && !existingByImportKey.has(key))
+    if (key && !isHostOnlyPath(file.path, "") && !existingByImportKey.has(key))
       existingByImportKey.set(key, file)
   }
 

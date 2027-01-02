@@ -6,6 +6,7 @@ import { HttpResponse, http } from "msw"
 import { afterAll, beforeAll, expect, it } from "vitest"
 
 import { withOrgIdContext } from "../../auth/withAuth.js"
+import { parseEnv } from "../../config/env.js"
 import { getSystemDb } from "../../db/client.js"
 import { createKnowledgeStore } from "../../knowledge-store/knowledge-store.js"
 import { migrateKnowledgeStore } from "../../knowledge-store/migrate.js"
@@ -27,6 +28,9 @@ import {
   type NativeHydrationFixture,
   withNativeHydrationFixture,
 } from "../../test/native-hydration-fixture.js"
+import { planCaseRepair } from "./case-repair.js"
+import { workspaceGitRead } from "./resolve-revision.js"
+import { workspaceRevisionPack } from "./root-path.js"
 
 /*
  * The repair of case duplicates (CTX-1697) against real collaborators: the
@@ -365,6 +369,33 @@ it(
           (await withOrgIdContext(f.org, () => getWorkspaceById(f.workspaceId)))
             ?.hydratePhases?.skipped ?? [],
         ).toEqual([])
+      },
+    )
+  },
+)
+
+it(
+  "does not repair copies in a source folder when the root folder is a part of its path",
+  { timeout: 60_000 },
+  async () => {
+    const root = "docs/sources"
+    const file = { path: `${root}/github/web.md`, body: "# Web\n" }
+    await withNativeHydrationFixture(
+      { github: true, rootPath: root, files: [file] },
+      async (f) => {
+        await f.handle.cancel()
+        commitOutside(f, { [`${root}/github/Web.md`]: file.body })
+        const sha = f.git("--git-dir", f.remote, "rev-parse", "main")
+        const plan = await planCaseRepair({
+          pack: workspaceRevisionPack({ ...f.revision, sha }),
+          read: workspaceGitRead({
+            orgId: f.org.id,
+            env: parseEnv(process.env),
+            remote: f.revision.remote,
+          }),
+        })
+        expect(plan.counts.skipped).toBe(1)
+        expect(plan.direct).toEqual({ files: [], deletePaths: [] })
       },
     )
   },

@@ -14,22 +14,44 @@ describe("isHostOnlyPath", () => {
     "sources/linear/eng.md",
     "Sources/github/evil/exfil.md",
     "SOURCES/notion/wiki.md",
+    "docs/.ctxpipe/sources.yaml",
+    "docs/team/.CtxPipe/workspace.yaml",
+    "docs/sources/github/example-org/web.md",
+    "docs/team/Sources/GIT/web.md",
   ])("finds the host-only path %s", (path) => {
-    expect(isHostOnlyPath(path)).toBe(true)
+    expect(isHostOnlyPath(path, "")).toBe(true)
   })
 
   it.each([
     "notes.md",
     "knowledge/services/checkout.md",
-    "docs/.ctxpipe/sources.yaml",
     ".ctxpipe-notes.md",
     ".agents/skills/x/SKILL.md",
     "knowledge/sources/notes.md",
+    "docs/sources",
+    "docs/sources/github",
+    "docs/sources/papers/github.md",
+    "docs/sources-old/github/a.md",
+    "docs/github/a.md",
     "sources-notes.md",
     "sourcesx/github/a.md",
   ])("lets the agent write %s", (path) => {
-    expect(isHostOnlyPath(path)).toBe(false)
+    expect(isHostOnlyPath(path, "")).toBe(false)
   })
+
+  it.each([
+    ["docs/sources", "github/example-org/web.md", true],
+    ["docs/sources/git", "web.md", true],
+    ["docs/.ctxpipe", "sources.yaml", true],
+    ["docs/sources", "papers/web.md", false],
+    ["docs", "github/web.md", false],
+  ])(
+    "with the root folder %s and the path %s gives %s",
+    (root, path, hostOnly) => {
+      expect(isHostOnlyPath(path, root)).toBe(hostOnly)
+      expect(isHostOnlyPath(path, "")).toBe(false)
+    },
+  )
 })
 
 const human = "---\nkind: Service\nname: Checkout\n---\n\n# Checkout\n"

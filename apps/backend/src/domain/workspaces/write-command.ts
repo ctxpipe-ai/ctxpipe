@@ -365,6 +365,7 @@ export async function prepareSemanticMergeCommit(
         resolve: (conflicts) =>
           resolveSemanticConflicts(conflicts, {
             origin: input.origin,
+            rootPath: workspaceRootPath(revision),
             flagUnresolved: true,
           }),
         subject: await writeCommitSubject(

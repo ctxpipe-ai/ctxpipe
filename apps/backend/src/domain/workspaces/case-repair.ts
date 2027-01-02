@@ -139,7 +139,11 @@ export async function planCaseRepair(input: {
   for (const group of groups) {
     const [shown] = group.copies
     if (!shown) continue
-    if (group.copies.some((copy) => isHostOnlyPath(copy.path))) {
+    if (
+      group.copies.some((copy) =>
+        isHostOnlyPath(copy.path, input.pack.root ?? ""),
+      )
+    ) {
       counts.skipped++
       continue
     }
@@ -311,7 +315,7 @@ export async function openCaseMergePullRequest(input: {
             incoming: copy.bytes.toString("utf8"),
           },
         ],
-        { origin: "agent" },
+        { origin: "agent", rootPath: pack.root },
       )
       merged = file?.content ?? null
     }

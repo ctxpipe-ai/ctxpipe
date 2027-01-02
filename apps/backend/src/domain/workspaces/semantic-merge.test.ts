@@ -215,6 +215,7 @@ it("refuses an agent write to a host-only path that does not conflict", () => {
   expect(() =>
     assertWriteOriginAllowed({
       origin: "agent",
+      rootPath: "",
       files: [{ path: ".ctxpipe/sources.yaml", content: "a: 1\n" }],
       deletePaths: [],
       current: new Map(),
@@ -223,6 +224,7 @@ it("refuses an agent write to a host-only path that does not conflict", () => {
   expect(() =>
     assertWriteOriginAllowed({
       origin: "agent",
+      rootPath: "",
       files: [],
       deletePaths: [".CTXPIPE/sources.yaml"],
       current: new Map(),
@@ -230,10 +232,34 @@ it("refuses an agent write to a host-only path that does not conflict", () => {
   ).toThrow(/host-only/)
 })
 
+it("reads the Workspace root folder for an agent write, and not for extraction", async () => {
+  const path = "github/web.md"
+  const write = {
+    rootPath: "docs/sources",
+    files: [{ path, content: "# Web\n" }],
+    deletePaths: [],
+    current: new Map(),
+  }
+  expect(() => assertWriteOriginAllowed({ origin: "agent", ...write })).toThrow(
+    /host-only/,
+  )
+  expect(() =>
+    assertWriteOriginAllowed({ origin: "extraction", ...write }),
+  ).not.toThrow()
+  await expect(
+    resolveSemanticConflicts(
+      [{ path, base: null, current: "a\n", incoming: "b\n" }],
+      { origin: "agent", rootPath: "docs/sources" },
+    ),
+  ).rejects.toThrow(/host-only/)
+  expect(calls).toBe(0)
+})
+
 it("refuses an agent write that adds ownership fields without a conflict", () => {
   expect(() =>
     assertWriteOriginAllowed({
       origin: "agent",
+      rootPath: "",
       files: [{ path: "knowledge/services/checkout.md", content: GENERATED }],
       deletePaths: [],
       current: new Map([["knowledge/services/checkout.md", HUMAN]]),
@@ -245,6 +271,7 @@ it("allows an agent write that keeps the ownership fields of the default branch"
   expect(() =>
     assertWriteOriginAllowed({
       origin: "agent",
+      rootPath: "",
       files: [
         {
           path: "knowledge/services/checkout.md",
@@ -261,6 +288,7 @@ it("lets extraction output add host-stamped ownership fields but not touch a hos
   expect(() =>
     assertWriteOriginAllowed({
       origin: "extraction",
+      rootPath: "",
       files: [{ path: "knowledge/services/checkout.md", content: GENERATED }],
       deletePaths: [],
       current: new Map(),
@@ -269,6 +297,7 @@ it("lets extraction output add host-stamped ownership fields but not touch a hos
   expect(() =>
     assertWriteOriginAllowed({
       origin: "extraction",
+      rootPath: "",
       files: [{ path: ".ctxpipe/sources.yaml", content: "a: 1\n" }],
       deletePaths: [],
       current: new Map(),
@@ -516,6 +545,7 @@ it("does not flag an agent write whose incoming side adds ownership fields", asy
 // without a pull request.
 it("lets a host write change sources/ and refuses an agent or extraction write", () => {
   const write = {
+    rootPath: "",
     files: [{ path: "sources/github/example-org/web.md", content: "a\n" }],
     deletePaths: ["sources/linear/eng.md"],
     current: new Map<string, string>(),
