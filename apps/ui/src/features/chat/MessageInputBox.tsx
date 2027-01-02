@@ -130,7 +130,7 @@ export function MessageInputBox(props: {
         </PromptInput>
       </div>
       {layout === "empty" ? (
-        <p className="mt-pair px-4 type-body text-balance text-muted-foreground">
+        <p className="mt-pair type-body text-balance text-muted-foreground">
           {chatAiNotice}
         </p>
       ) : null}
