@@ -814,7 +814,7 @@ async function createNativeHydrationFixture(
     // differ only in case.
     git("config", "core.ignorecase", "false")
     // Git reads each body from this file and gets no stdin: on macOS, a
-    // `git hash-object --stdin` sometimes waited for ever for the end of it.
+    // `git hash-object --stdin` sometimes waited forever for the end of it.
     const bodyFile = join(directory, ".git", "fixture-body")
     for (const file of staged) {
       mkdirSync(dirname(join(directory, file.path)), { recursive: true })
