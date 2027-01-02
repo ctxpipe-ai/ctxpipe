@@ -161,9 +161,11 @@ const knowledgePurgeWorkflow = (version: string | undefined) =>
       )
       // The state of the knowledge plane goes with the Workspace rows.
       // A step that was in progress at the cancel of its run can still write.
-      // The longest one, an ingest shard, ends within an hour, so the delete
-      // runs again each hour until two passes in a row find nothing. One is
-      // not enough: a pass that crashed after its deletes finds nothing at its
+      // An ingest shard has a limit of 60 minutes; the other steps are not
+      // checked. So the delete runs again each hour until two passes in a row
+      // find nothing. A later pass deletes a late row, and after the last pass
+      // the purge that the next deploy queues does. One empty pass is not
+      // enough: a pass that crashed after its deletes finds nothing at its
       // retry. When the last pass still finds a row, the run fails, and the
       // run of the next day starts again.
       if (input.workspaceId === null)
