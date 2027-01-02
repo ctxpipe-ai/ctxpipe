@@ -138,7 +138,7 @@ const knowledgePurgeWorkflow = (version: string | undefined) =>
         await step.sleep(`await-purge-${check}`, "1 minute")
       }
       // Before ClickHouse: a ClickHouse that is down must not keep the access.
-      // What is left now, each pass over the rows tries again.
+      // For what is left now, the sandbox sweep tries again every 5 minutes.
       if (input.workspaceId === null)
         await step.run({ name: "cut-org-access", retryPolicy }, () =>
           cutAccessOfDeletedOrg(input.orgId),

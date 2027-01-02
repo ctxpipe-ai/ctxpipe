@@ -12,6 +12,7 @@ import pg from "pg"
 import { afterAll, beforeAll, expect, it, vi } from "vitest"
 
 import { withOrgIdContext } from "../auth/withAuth.js"
+import { parseEnv } from "../config/env.js"
 import { closeDb, getSystemDb, initDb, withOrgDbContext } from "../db/client.js"
 import { ownerUrlForMigrate } from "../db/owner-migrate-url.js"
 import {
@@ -36,6 +37,7 @@ import {
   saveConversationSync,
   saveConversationTurnChanges,
 } from "../models/conversation-turn-changes.js"
+import { sandboxGitTokenStore } from "../models/sandbox-git-tokens.js"
 import { deleteWorkspace } from "../models/workspaces.js"
 import {
   enqueueKnowledgePurge,
@@ -52,6 +54,7 @@ import {
 } from "./deleted-organization.js"
 import { deleteOrganization } from "./organization-admin.js"
 import { deleteRepositoryWithCodesearchData } from "./repositoryDeletion.js"
+import { sweepConversationSandboxes } from "./workspaces/conversation-sandbox-lifecycle.js"
 import { takeWorkspaceMergeLease } from "./workspaces/merge-lease.js"
 
 const here = fileURLToPath(new URL(".", import.meta.url))
@@ -89,8 +92,14 @@ const userId = `user_${randomUUID()}`
 const resourceId = `resource_${randomUUID()}`
 const quote = (value: string) => `'${value.replaceAll("'", "''")}'`
 
+/** The answer of GitHub to the revoke of a token. */
+let revokeStatus = 204
 // Codesearch purges each repository. Its own tests prove what it deletes.
 const server = setupServer(
+  http.delete(
+    "https://api.github.com/installation/token",
+    () => new HttpResponse(null, { status: revokeStatus }),
+  ),
   http.post("*/purge", () => HttpResponse.json({})),
   http.all("*", () => passthrough()),
 )
@@ -301,11 +310,14 @@ function sample(table: string, type: string, mark: string): string {
   return "1"
 }
 
-/** Each row whose text has the value, by table. */
-async function rowsOf(value: string): Promise<Record<string, string[]>> {
+/** Each row whose text has the value, by table. `public` has the tables of ctxpipe. */
+async function rowsOf(
+  value: string,
+  schemas = ["public", "openworkflow"],
+): Promise<Record<string, string[]>> {
   const tables = await asOwner<{ name: string }>(`
     select format('%I.%I', schemaname, tablename) as name from pg_tables
-    where schemaname in ('public', 'openworkflow') order by 1`)
+    where schemaname in (${schemas.map(quote).join(", ")}) order by 1`)
   const found = await asOwner<{ name: string; row: string }>(
     tables
       .map(
@@ -452,9 +464,20 @@ it("the purge waits one hour for a run that was active, in each namespace, befor
   expect(await deleteRowsOfDeletedOrg(orgId)).toBe(false)
 })
 
-it("the purge cuts the access while ClickHouse is down", async () => {
+it("the purge cuts the access while ClickHouse is down, and the sandbox sweep tries a failed revoke again", async () => {
   const { orgId, mark } = await seedOrg()
   await getSystemDb().delete(organizations).where(eq(organizations.id, orgId))
+  const tokens = sandboxGitTokenStore(orgId, parseEnv(process.env))
+  await tokens.add(`run:${mark}`, "token")
+  const sweeps = async () =>
+    (await rowsOf(mark))["openworkflow.workflow_runs"]?.filter((row) =>
+      row.includes("conversation-sandbox-sweep"),
+    ) ?? []
+  // The sweep that waits already stays too.
+  await addRun(orgId, `sweep_${mark}`, {
+    workflow: "conversation-sandbox-sweep",
+  })
+  revokeStatus = 500
   vi.stubEnv("CLICKHOUSE_URL", "http://default:x@127.0.0.1:1/ctxpipe")
   try {
     await enqueueKnowledgePurge({ orgId, workspaceId: null })
@@ -471,15 +494,31 @@ it("the purge cuts the access while ClickHouse is down", async () => {
       { timeout: 30_000, interval: 100 },
     )
     const left = await rowsOf(mark)
-    expect(left["public.workspace_sandbox_git_tokens"]).toBeUndefined()
+    // Only the token whose revoke failed is left.
+    expect(left["public.workspace_sandbox_git_tokens"]).toHaveLength(1)
     expect(left["public.workspace_sandbox_instances"]).toBeUndefined()
     expect(left["public.workspaces"]).toHaveLength(1)
-    expect(
-      left["openworkflow.workflow_runs"]?.filter(
-        (row) => !row.includes("knowledge-purge") && /,pending,/.test(row),
-      ),
-    ).toEqual([])
+    const pending = left["openworkflow.workflow_runs"]?.filter(
+      (row) => !row.includes("knowledge-purge") && row.includes(",pending,"),
+    )
+    expect(pending).toHaveLength(2)
+    expect(await sweeps()).toEqual(expect.arrayContaining(pending ?? []))
+
+    // What the next sweep does. It ends its chain when nothing is left.
+    revokeStatus = 204
+    expect(await sweepConversationSandboxes(orgId)).toMatchObject({
+      nextSweepAt: null,
+    })
+    expect(await tokens.list("")).toEqual([])
+
+    // The runs of the sweep go with the other rows, and no new one comes.
+    await passHourAfterCancel(orgId)
+    expect(await deleteRowsOfDeletedOrg(orgId)).toBe(true)
+    expect(await sweeps()).toEqual([])
+    expect(await deleteRowsOfDeletedOrg(orgId)).toBe(false)
+    expect(await sweeps()).toEqual([])
   } finally {
+    revokeStatus = 204
     vi.stubEnv("CLICKHOUSE_URL", "")
     // The run and its run of the next day.
     await getSystemDb().execute(sql`
@@ -657,7 +696,7 @@ it("the delete of a Workspace keeps no row of the tables of ctxpipe that names i
   await expect(
     takeWorkspaceMergeLease({ ...lease, runId: "waiter" }),
   ).rejects.toThrow("The Workspace of the merge is deleted")
-  expect(await rowsOf(workspaceId)).toEqual({})
+  expect(await rowsOf(workspaceId, ["public"])).toEqual({})
   expect(await listConversationSyncs(chat)).toEqual([])
   expect(await listConversationTurnChanges(chat)).toEqual([])
 })
@@ -678,7 +717,7 @@ it("the delete of a repository keeps no row of the tables of ctxpipe that names 
   })
 
   await deleteRepositoryWithCodesearchData({ orgId, repositoryId })
-  expect(await rowsOf(repositoryId)).toEqual({})
+  expect(await rowsOf(repositoryId, ["public"])).toEqual({})
 })
 
 it("a deploy finds a deleted organization of which only an API key, a session or an old OAuth grant is left", async () => {

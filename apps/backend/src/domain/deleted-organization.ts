@@ -25,6 +25,10 @@ import {
   workspaceSandboxGitTokens,
 } from "../db/schema/workspaces.js"
 import { listSandboxInstances } from "../models/workspace-sandboxes.js"
+import {
+  conversationSandboxSweep,
+  scheduleConversationSandboxSweep,
+} from "../openworkflow/workflows/conversation-sandbox-sweep.js"
 import { organizationExists } from "./organization-admin.js"
 import { deleteOrgRepositories } from "./repositoryDeletion.js"
 import { sweepConversationSandboxes } from "./workspaces/conversation-sandbox-lifecycle.js"
@@ -77,7 +81,9 @@ const runsOfOrgs = () => sql`
  * Cuts the access that a deleted organization left: it cancels the workflow
  * runs, which can still write, revokes the GitHub tokens and destroys the
  * sandboxes. It refuses an organization that exists, and it can run again.
- * `left`: a token or a sandbox is left, and a later call tries again.
+ * `left`: a token or a sandbox is left. It does not cancel the sandbox sweep,
+ * and it starts one for what is left: the sweep tries again every 5 minutes,
+ * and it ends when nothing is left.
  */
 export async function cutAccessOfDeletedOrg(
   orgId: string,
@@ -91,6 +97,7 @@ export async function cutAccessOfDeletedOrg(
     set status = 'canceled', worker_id = null, available_at = null,
       finished_at = now(), updated_at = now()
     where ${runsOfOrgs()} and input->>'orgId' = ${orgId}
+      and workflow_name <> ${conversationSandboxSweep.spec.name}
       and status in ('pending', 'running', 'sleeping')
   `)
   // An expired token needs no revoke. Its row must not stop the delete, also
@@ -109,6 +116,7 @@ export async function cutAccessOfDeletedOrg(
       ),
   )
   const { nextSweepAt, deleted } = await sweepConversationSandboxes(orgId)
+  if (nextSweepAt) await scheduleConversationSandboxSweep(orgId, nextSweepAt)
   return { sandboxes: deleted, left: nextSweepAt !== null }
 }
 
