@@ -401,8 +401,8 @@ it(
         expect(await getKnowledgeState(workspace)).toBeNull()
         expect(await listBranchHeads(workspace)).toEqual([])
 
-        // The Workspace row of the deleted org stays, but a projection run
-        // that starts after the delete of the org row writes nothing.
+        // A projection run that starts after the delete of the org row writes
+        // nothing.
         expect(await projectAgain(f)).toBeNull()
         expect(await rowsOf(workspace)).toEqual(NO_KNOWLEDGE_ROWS)
         expect(await getKnowledgeState(workspace)).toBeNull()

@@ -29,7 +29,7 @@ import { withSandboxLockIfFree } from "./sandbox-lock-store.js"
 const REUSE_MS = 50 * 60_000
 // The key bucket equals the reuse age, so a young token is in one of two keys.
 const WINDOW_MS = REUSE_MS
-const TOKEN_LIFETIME_MS = 60 * 60_000
+export const TOKEN_LIFETIME_MS = 60 * 60_000
 const SWEEP_MIN_AGE_MS = 2 * 60_000
 
 type RunTokenOptions = {

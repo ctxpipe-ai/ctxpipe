@@ -3,12 +3,26 @@ import { resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { config } from "dotenv"
-import { eq, sql } from "drizzle-orm"
-import { afterAll, beforeAll, expect, it } from "vitest"
+import { eq, inArray, sql } from "drizzle-orm"
+import { http, HttpResponse, passthrough } from "msw"
+import { setupServer } from "msw/node"
+import { OpenWorkflow } from "openworkflow"
+import type { BackendPostgres } from "openworkflow/postgres"
+import { afterAll, beforeAll, expect, it, vi } from "vitest"
 
 import { withOrgIdContext } from "../auth/withAuth.js"
 import { closeDb, getSystemDb, initDb, withOrgDbContext } from "../db/client.js"
-import { oauthResources, organizations, users } from "../db/schema/auth.js"
+import { ownerUrlForMigrate } from "../db/owner-migrate-url.js"
+import {
+  apikeys,
+  oauthClients,
+  oauthConsents,
+  oauthResources,
+  organizations,
+  sessions,
+  users,
+} from "../db/schema/auth.js"
+import { oauthGrantOrganizations } from "../db/schema/oauth_grant_organizations.js"
 import { sandboxLocks } from "../db/schema/sandbox-locks.js"
 import {
   listConversationSyncs,
@@ -17,18 +31,32 @@ import {
   saveConversationTurnChanges,
 } from "../models/conversation-turn-changes.js"
 import { deleteWorkspace } from "../models/workspaces.js"
+import { enqueueKnowledgePurge } from "../openworkflow/enqueue-knowledge-purge.js"
+import { openWorkflowNamespaceId } from "../openworkflow/namespace.js"
+import { connectOpenWorkflowBackend } from "../openworkflow/storable-backend.js"
+import { knowledgePurge } from "../openworkflow/workflows/knowledge-purge.js"
 import { asOwner } from "../test/as-owner.js"
+import { deletedOrgsWithRows } from "./deleted-organization.js"
+import { deleteOrganization } from "./organization-admin.js"
 import { leaseKey } from "./workspaces/merge-lease.js"
 
 const here = fileURLToPath(new URL(".", import.meta.url))
 config({ path: resolve(here, "../../.env.local"), quiet: true })
 
 /*
- * The delete of a Workspace keeps no row that names it. The test reads the
- * tables from the database: a new table that names an organization or a
- * Workspace, or that hangs on such a table, gets a row here with no change of
- * the test. The test then fails until the delete covers the table.
+ * The delete of an organization keeps no row of it. The test reads the tables
+ * from the database: a new table that names an organization or a Workspace,
+ * or that hangs on such a table, gets a row here with no change of the test.
+ * The test then fails until the delete covers the table.
  */
+
+/** The tables that keep a row on purpose. */
+const KEPT = new Set([
+  // Ids and fixed values, for the retention period (ADR-084).
+  "audit_events",
+  // The row of a user. The delete clears only its organization.
+  "sessions",
+])
 
 type Column = {
   table: string
@@ -40,14 +68,25 @@ type Column = {
 }
 
 let columns: Column[]
+let backend: BackendPostgres
+let worker: ReturnType<OpenWorkflow["newWorker"]>
 const userId = `user_${randomUUID()}`
 /** An OAuth resource belongs to no organization. */
 const resourceId = `resource_${randomUUID()}`
 const quote = (value: string) => `'${value.replaceAll("'", "''")}'`
 
+// Codesearch purges each repository. Its own tests prove what it deletes.
+const server = setupServer(
+  http.post("*/purge", () => HttpResponse.json({})),
+  http.all("*", () => passthrough()),
+)
+
 beforeAll(async () => {
   const url = process.env.DATABASE_URL
   if (!url) throw new Error("DATABASE_URL is required")
+  // No ClickHouse: `knowledge-purge.contract.test.ts` has its rows.
+  vi.stubEnv("CLICKHOUSE_URL", "")
+  server.listen()
   initDb(url)
   columns = await asOwner<Column>(`
     select c.relname as "table", a.attname as name,
@@ -76,14 +115,23 @@ beforeAll(async () => {
     identifier: resourceId,
     name: resourceId,
   })
+  backend = await connectOpenWorkflowBackend(url, openWorkflowNamespaceId())
+  const runner = new OpenWorkflow({ backend })
+  runner.implementWorkflow(knowledgePurge.spec, knowledgePurge.fn)
+  worker = runner.newWorker({ concurrency: 4 })
+  await worker.start()
 })
 
 afterAll(async () => {
+  await worker?.stop()
+  await backend?.stop()
   await getSystemDb().delete(users).where(eq(users.id, userId))
   await getSystemDb()
     .delete(oauthResources)
     .where(eq(oauthResources.id, resourceId))
   await closeDb()
+  server.close()
+  vi.unstubAllEnvs()
 })
 
 /** `reference_id` is an organization or a user in the tables of Better Auth. */
@@ -107,10 +155,10 @@ function orgTables(): string[] {
       )
         owned.add(table)
   }
-  return [...owned]
+  return [...owned].filter((table) => !KEPT.has(table))
 }
 
-/** An organization with a row in each table. */
+/** An organization with a row in each table, and with workflow runs. */
 async function seedOrg() {
   const mark = randomUUID().replaceAll("-", "")
   const orgId = `org_${mark}`
@@ -158,7 +206,38 @@ async function seedOrg() {
         cause: error,
       })
     })
-  return { orgId, mark }
+  await getSystemDb()
+    .insert(sessions)
+    .values({
+      id: `session_${randomUUID()}`,
+      token: randomUUID(),
+      userId,
+      activeOrganizationId: orgId,
+      expiresAt: new Date(),
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    })
+  // An ended run with a step output, and a run that did not start yet.
+  // The run of an operator job is an audit record: it stays (ADR-074).
+  for (const [status, workflow] of [
+    ["completed", "repository-index"],
+    ["pending", "repository-index"],
+    ["completed", "admin.delete-organization"],
+  ]) {
+    const run = `${workflow}_${status}_${mark}`
+    await getSystemDb().execute(sql`
+      insert into openworkflow.workflow_runs
+        (namespace_id, id, workflow_name, status, config, input, attempts, available_at, created_at, updated_at)
+      values (${openWorkflowNamespaceId()}, ${run}, ${workflow}, ${status}, '{}',
+        ${JSON.stringify({ orgId })}::jsonb, 0, now() + interval '1 day', now(), now())`)
+    if (workflow === "repository-index")
+      await getSystemDb().execute(sql`
+      insert into openworkflow.step_attempts
+        (namespace_id, id, workflow_run_id, step_name, kind, status, config, output, created_at, updated_at)
+      values (${openWorkflowNamespaceId()}, ${`step_${run}`}, ${run}, 'index', 'function', 'completed', '{}',
+        ${JSON.stringify({ text: mark })}::jsonb, now(), now())`)
+  }
+  return { orgId, mark, tables }
 }
 
 function sample(table: string, type: string, mark: string): string {
@@ -170,8 +249,8 @@ function sample(table: string, type: string, mark: string): string {
   return "1"
 }
 
-/** Each row that names the organization, by table. */
-async function rowsOf(mark: string): Promise<Record<string, string[]>> {
+/** Each row whose text has the value, by table. */
+async function rowsOf(value: string): Promise<Record<string, string[]>> {
   const tables = await asOwner<{ name: string }>(`
     select format('%I.%I', schemaname, tablename) as name from pg_tables
     where schemaname in ('public', 'openworkflow') order by 1`)
@@ -179,7 +258,7 @@ async function rowsOf(mark: string): Promise<Record<string, string[]>> {
     tables
       .map(
         ({ name }) =>
-          `select ${quote(name)} as name, t::text as row from ${name} t where t::text like '%${mark}%'`,
+          `select ${quote(name)} as name, t::text as row from ${name} t where t::text like '%${value}%'`,
       )
       .join(" union all "),
   )
@@ -188,6 +267,113 @@ async function rowsOf(mark: string): Promise<Record<string, string[]>> {
   for (const list of Object.values(rows)) list.sort()
   return rows
 }
+
+const operatorRun = (row: string) => row.includes("admin.delete-organization")
+
+/** The rows that the delete missed. The audit log and the purge stay. */
+async function leftOf(mark: string) {
+  const rows = await rowsOf(mark)
+  delete rows["public.audit_events"]
+  const purge = (row: string) => row.includes("knowledge-purge")
+  const runs = rows["openworkflow.workflow_runs"]?.filter(
+    (row) => !purge(row) && !operatorRun(row),
+  )
+  delete rows["openworkflow.workflow_runs"]
+  return runs?.length ? { ...rows, runs } : rows
+}
+
+const purgesOf = async (orgId: string) =>
+  (
+    await getSystemDb().execute<{ status: string }>(sql`
+      select status from openworkflow.workflow_runs
+      where namespace_id = ${openWorkflowNamespaceId()}
+        and workflow_name = 'knowledge-purge' and input->>'orgId' = ${orgId}`)
+  ).rows.map((row) => row.status)
+
+const purged = (orgId: string) =>
+  vi.waitFor(async () => expect(await purgesOf(orgId)).toEqual(["completed"]), {
+    timeout: 60_000,
+    interval: 200,
+  })
+
+/** The deploy uses the owner URL: row-level security hides the rows from the app role. */
+async function asDeploy<T>(run: () => Promise<T>): Promise<T> {
+  const appUrl = process.env.DATABASE_URL ?? ""
+  await closeDb()
+  initDb(ownerUrlForMigrate(appUrl))
+  try {
+    return await run()
+  } finally {
+    await closeDb()
+    initDb(appUrl)
+  }
+}
+
+it("the delete of an organization keeps no row of it in any table, and changes no row of another organization", async () => {
+  const deleted = await seedOrg()
+  const other = await seedOrg()
+  // The seed reached each table that it found.
+  expect(Object.keys(await rowsOf(deleted.mark))).toEqual(
+    expect.arrayContaining(deleted.tables.map((table) => `public.${table}`)),
+  )
+  // A grant for both organizations stays, and allows only the other one.
+  const grantId = `ogr_${randomUUID()}`
+  await getSystemDb()
+    .insert(oauthConsents)
+    .values({
+      id: grantId,
+      clientId: `oauth_clients_${other.mark}`,
+      userId,
+      referenceId: grantId,
+      scopes: [],
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    })
+  await getSystemDb()
+    .insert(oauthGrantOrganizations)
+    .values(
+      [deleted, other].map(({ orgId }) => ({ grantId, organizationId: orgId })),
+    )
+  const before = await rowsOf(other.mark)
+
+  await deleteOrganization(deleted.orgId)
+  await purged(deleted.orgId)
+
+  expect(await leftOf(deleted.mark)).toEqual({})
+  expect(
+    (await rowsOf(deleted.mark))["openworkflow.workflow_runs"]?.filter(
+      operatorRun,
+    ),
+  ).toHaveLength(1)
+  expect(await rowsOf(other.mark)).toEqual(before)
+  expect(Object.keys(await rowsOf(grantId))).toEqual([
+    "public.oauth_consents",
+    "public.oauth_grant_organizations",
+  ])
+})
+
+it("a deploy purges the rows of an organization that no longer exists, and a second deploy finds nothing to purge", async () => {
+  const gone = await seedOrg()
+  const live = await seedOrg()
+  await getSystemDb()
+    .delete(organizations)
+    .where(eq(organizations.id, gone.orgId))
+  expect(await leftOf(gone.mark)).not.toEqual({})
+  const before = await rowsOf(live.mark)
+
+  const found = await asDeploy(deletedOrgsWithRows)
+  expect(found).toContain(gone.orgId)
+  expect(found).not.toContain(live.orgId)
+  // As `queueDeletedOrgPurges`, but only for this organization: other test
+  // files can have rows of an organization that has no row.
+  await enqueueKnowledgePurge({ orgId: gone.orgId, workspaceId: null })
+  await purged(gone.orgId)
+
+  expect(await leftOf(gone.mark)).toEqual({})
+  expect(await purgesOf(live.orgId)).toEqual([])
+  expect(await rowsOf(live.mark)).toEqual(before)
+  expect(await asDeploy(deletedOrgsWithRows)).not.toContain(gone.orgId)
+})
 
 it("the delete of a Workspace keeps no row that names it, and no change record of its chats", async () => {
   const { orgId, mark } = await seedOrg()
@@ -240,4 +426,54 @@ it("the delete of a Workspace keeps no row that names it, and no change record o
   expect(await rowsOf(workspaceId)).toEqual({})
   expect(await listConversationSyncs(chat)).toEqual([])
   expect(await listConversationTurnChanges(chat)).toEqual([])
+})
+
+it("a deploy finds a deleted organization of which only an API key, a session or an old OAuth grant is left", async () => {
+  const [ofKey, ofSession, ofGrant] = Array.from(
+    { length: 3 },
+    () => `org_${randomUUID()}`,
+  ) as [string, string, string]
+  const db = getSystemDb()
+  const at = { createdAt: new Date(), updatedAt: new Date() }
+  await db.insert(apikeys).values({
+    id: ofKey,
+    configId: "organization",
+    referenceId: ofKey,
+    key: ofKey,
+    ...at,
+  })
+  await db.insert(sessions).values({
+    id: ofSession,
+    token: ofSession,
+    userId,
+    activeOrganizationId: ofSession,
+    expiresAt: new Date(),
+    ...at,
+  })
+  await db.insert(oauthClients).values({
+    id: ofGrant,
+    clientId: ofGrant,
+    referenceId: ofGrant,
+    redirectUris: [],
+    ...at,
+  })
+
+  // The reference of this client is a user, who exists.
+  const ofUser = `client_${randomUUID()}`
+  await db.insert(oauthClients).values({
+    id: ofUser,
+    clientId: ofUser,
+    referenceId: userId,
+    redirectUris: [],
+    ...at,
+  })
+
+  const found = await asDeploy(deletedOrgsWithRows)
+  expect(found).toEqual(expect.arrayContaining([ofKey, ofSession, ofGrant]))
+  expect(found).not.toContain(userId)
+
+  await getSystemDb().delete(apikeys).where(eq(apikeys.id, ofKey))
+  await getSystemDb()
+    .delete(oauthClients)
+    .where(inArray(oauthClients.id, [ofGrant, ofUser]))
 })

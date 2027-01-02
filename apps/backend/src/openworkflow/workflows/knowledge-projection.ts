@@ -231,8 +231,8 @@ const knowledgeProjectionWorkflow = (version: string | undefined) =>
           project,
         )
       // The lease row needs the organization row (a foreign key). A run of a
-      // deleted org ends here and writes nothing: the Workspace rows of a
-      // deleted org stay (see `knowledgePurge`).
+      // deleted org ends here and writes nothing: the purge deletes
+      // the Workspace rows only after this run (see `knowledgePurge`).
       if (
         !(await step.run({ name: "find-organization" }, () =>
           orgIsLive(input.orgId),

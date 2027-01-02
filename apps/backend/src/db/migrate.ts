@@ -44,7 +44,8 @@ try {
   // Each deploy queues the knowledge plane backfill of each org (CTX-1643,
   // CTX-1712). Thus a self-host needs no operator step. A failed backfill
   // does not fail the deploy: it logs, and the next deploy or hydrate queues
-  // the run again.
+  // the run again. Each deploy also queues again the purge of a
+  // deleted organization that did not end.
   await backfillAfterMigrate(connectionString)
   log.info({ step: "migrate", message: "[migrate] done" })
 } catch (error) {
@@ -67,17 +68,21 @@ async function backfillAfterMigrate(connectionString: string): Promise<void> {
     // its tables exist only after the migrations.
     const { backfillAllKnowledgePlanes } =
       await import("../knowledge-plane/backfill.js")
+    const { queueDeletedOrgPurges } =
+      await import("../openworkflow/enqueue-knowledge-purge.js")
     const { closeOpenWorkflowClient } =
       await import("../openworkflow/client.js")
     try {
+      await queueDeletedOrgPurges()
       await backfillAllKnowledgePlanes()
     } finally {
       await closeOpenWorkflowClient()
     }
   } catch (error) {
     log.error({
-      step: "knowledge_plane.backfill_failed",
-      message: "[migrate] the knowledge plane backfill failed",
+      step: "migrate.queue_failed",
+      message:
+        "[migrate] queueing the purges or the knowledge plane backfill failed",
       error: formatUnknownError(error),
     })
   } finally {

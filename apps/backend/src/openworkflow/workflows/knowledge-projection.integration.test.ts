@@ -23,7 +23,11 @@ import {
   knowledgeProjection,
   knowledgeProjectionUnversioned,
 } from "./knowledge-projection.js"
-import { knowledgePurge, knowledgePurgeUnversioned } from "./knowledge-purge.js"
+import {
+  knowledgePurge,
+  knowledgePurgeUnversioned,
+  knowledgePurgeV2,
+} from "./knowledge-purge.js"
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url))
 config({ path: resolve(__dirname, "../../../.env.local"), quiet: true })
@@ -58,6 +62,7 @@ beforeAll(async () => {
     knowledgeProjectionUnversioned.fn,
   )
   ow.implementWorkflow(knowledgePurge.spec, knowledgePurge.fn)
+  ow.implementWorkflow(knowledgePurgeV2.spec, knowledgePurgeV2.fn)
   ow.implementWorkflow(
     knowledgePurgeUnversioned.spec,
     knowledgePurgeUnversioned.fn,
@@ -161,15 +166,16 @@ it("fails a projection run whose worker stopped in its step again and again, log
 it.each([
   ["knowledge-projection", knowledgeProjection, knowledgeProjectionUnversioned],
   ["knowledge-purge", knowledgePurge, knowledgePurgeUnversioned],
+  ["knowledge-purge", knowledgePurge, knowledgePurgeV2],
 ] as const)(
-  "during a rolling deploy, a worker of the version before CTX-1712 gives a %s run of this version back, and a worker of this version runs it and the runs with no version",
-  async (_name, workflow, unversionedWorkflow) => {
-    // The worker of the earlier version has only the run with no version.
+  "during a rolling deploy, a worker of an earlier version gives a %s run of this version back, and a worker of this version runs it and the runs of the earlier version",
+  async (_name, workflow, earlierWorkflow) => {
+    // The worker of the earlier version has only the runs of that version.
     // Its body stands for the old code: for an org with no flag row, the
     // projection was `off`, and the purge did not wait for the org delete.
     let oldBodyRuns = 0
     const oldRunner = new OpenWorkflow({ backend })
-    oldRunner.implementWorkflow({ name: workflow.spec.name }, async () => {
+    oldRunner.implementWorkflow(earlierWorkflow.spec as never, async () => {
       oldBodyRuns += 1
       return null
     })
@@ -202,11 +208,8 @@ it.each([
     expect(oldBodyRuns).toBe(0)
     expect((await row(queued.workflowRun.id))?.status).toBe("pending")
 
-    // An old worker or backend queued a run with no version.
-    const unversioned = await ow.runWorkflow(
-      unversionedWorkflow.spec as never,
-      input,
-    )
+    // An old worker or backend queued a run of its version.
+    const earlier = await ow.runWorkflow(earlierWorkflow.spec as never, input)
     await getSystemDb().execute(
       sql`update openworkflow.workflow_runs set available_at = now() where id = ${queued.workflowRun.id}`,
     )
@@ -214,9 +217,7 @@ it.each([
     await worker.start()
     try {
       await expect(queued.result({ timeoutMs: 30_000 })).resolves.toBeNull()
-      await expect(
-        unversioned.result({ timeoutMs: 30_000 }),
-      ).resolves.toBeNull()
+      await expect(earlier.result({ timeoutMs: 30_000 })).resolves.toBeNull()
     } finally {
       await worker.stop()
     }

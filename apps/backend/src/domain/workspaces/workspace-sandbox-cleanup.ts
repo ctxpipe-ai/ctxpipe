@@ -192,8 +192,8 @@ const basesLast = (rows: SandboxInstanceRecord[]) => [
 ]
 
 /**
- * Delete each sandbox that a deleted organization left (its delete keeps the
- * Workspaces and their sandbox rows). No lock: the lock rows need the
+ * Delete each sandbox that a deleted organization left. Its purge calls this
+ * before it deletes the Workspaces, and the sandbox rows with them. No lock: the lock rows need the
  * organization row, and nothing can start a turn or a write for the
  * organization. A row that is kept or that failed stays for the next sweep.
  */
