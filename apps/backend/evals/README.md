@@ -18,7 +18,7 @@ Write the line in one of these forms. The text after the comma is necessary.
 Eval: pass, corpora-v1 hold-out nDCG@10 0.70 to 0.73 and no guard worse, report in CTX-1234
 Eval: fail, <what got worse, and why the change merges>
 Eval: no effect, <why no answer and no written file can change>
-Eval: not measured, <why, and the issue that measures it, if there is one>
+Eval: not measured, <why, and the open issue that measures it>
 ```
 
 Use `pass` only when the change has a measure in this table and meets its limit:
